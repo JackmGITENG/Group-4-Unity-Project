@@ -1,0 +1,379 @@
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using UnityEngine;
+
+namespace EOSAT1
+{
+    /// <summary>What the display is currently showing (read by the LP tests).</summary>
+    public struct ShownStatus
+    {
+        public string WingPy, WingMy, Antenna, Model;
+        public bool Eclipse;
+        public float SunIntensity;
+    }
+
+    /// <summary>One change of the data-health level (Ok, Stale, Disconnected ...), with its time.</summary>
+    public struct HealthEvent
+    {
+        public double Time;                   // Time.unscaledTime when it happened
+        public HealthLevel From, To;
+        public double SecondsSinceLastFrame;  // how old the newest frame was at that moment
+    }
+
+    /// <summary>
+    /// Test scene for the data pipeline (no VR yet). Satellite-centred scene as suggested by the ICD:
+    /// the spacecraft sits at the origin, the Earth centre is at -position (scaled), the Sun is a
+    /// directional light.
+    ///
+    /// On screen: a small "Info" button (top left) opens or closes the readout. A translucent red tint and a
+    /// text banner appear whenever the data is late, lost or unreadable, and a banner shows while the antenna
+    /// is JAMMED. Those warnings are always visible, even when the Info panel is closed.
+    /// </summary>
+    public class VizController : MonoBehaviour
+    {
+        public enum SourceKind { CsvFile, TcpSocket }
+
+        // Text colours and panel opacity. Used by the overlay and by the contrast check (DC25).
+        public const float PanelAlpha = 0.75f;
+        public static readonly Color OkTextColor = Color.white;
+        public static readonly Color WarnTextColor = new Color(1f, 0.82f, 0.6f);
+
+        [Header("Data source")]
+        public SourceKind sourceKind = SourceKind.CsvFile;
+        public TextAsset csvFile;
+        [Tooltip("1 = real feed rate. 5-10 replays the sample orbit faster.")]
+        public float csvFramesPerSecond = 5f;
+        public string host = "127.0.0.1";
+        public int port = 8100;
+
+        [Header("Scene objects")]
+        public Transform spacecraft;      // empty parent; this script rotates it
+        public Transform spacecraftBody;  // placeholder cube (only used when no real model is assigned)
+        public Transform earth;           // a Unity Sphere
+        public Light sunLight;            // the Directional Light
+        public Camera viewCamera;
+
+        [Header("Spacecraft model (the real CAD variants)")]
+        public SpacecraftModel spacecraftModel;   // the 'ModelRoot' object
+
+        [Header("Cameras")]
+        [Tooltip("Four-view camera rig. Leave empty to use the single automatic camera below.")]
+        public CameraRig cameraRig;
+        public bool autoCamera = true;
+        public float cameraSideDistance = 2.2f;
+        public float cameraUpDistance = 0.5f;
+
+        [Header("Scale (demo values; the real scale modes come later)")]
+        public float kmToUnits = 0.001f;
+        public float modelScale = 2f;
+        public float earthRadiusKm = 6371f;
+        public string teamName = "Artemis3-GP4";
+
+        IFrameSource source;
+        readonly FrameBuffer buffer = new FrameBuffer();
+        readonly HealthMonitor health = new HealthMonitor();
+        readonly List<string> healthEvents = new List<string>();
+        readonly List<HealthEvent> healthTransitions = new List<HealthEvent>();
+
+        float nextStatusTime;
+        float fps = 60f;
+        float baseSunIntensity = 1f;
+        float nadirErrorDeg;
+        bool havePose;
+        bool showInfo;
+        bool hasRunner;
+        HealthLevel lastLevel = HealthLevel.WaitingForData;
+        Texture2D panelTexture;
+        Texture2D warnTexture;
+        string eventLogPath;
+        StateFrame frozen;
+
+        public ShownStatus Shown { get; private set; }
+        public HealthMonitor Health { get { return health; } }
+        public FrameBuffer Buffer { get { return buffer; } }
+        public IFrameSource Source { get { return source; } }
+        public IList<string> HealthEvents { get { return healthEvents; } }
+        public IList<HealthEvent> HealthTransitions { get { return healthTransitions; } }
+        public string EventLogPath { get { return eventLogPath; } }
+        public bool IsFrozen { get { return frozen != null; } }
+
+        void Start()
+        {
+            if (sunLight != null) baseSunIntensity = sunLight.intensity;
+
+            panelTexture = new Texture2D(1, 1);
+            panelTexture.SetPixel(0, 0, new Color(0f, 0f, 0f, PanelAlpha));
+            panelTexture.Apply();
+            warnTexture = new Texture2D(1, 1);
+            warnTexture.SetPixel(0, 0, new Color(1f, 0.1f, 0.1f, 0.18f));   // translucent red: the spacecraft stays visible
+            warnTexture.Apply();
+
+            eventLogPath = Path.Combine(Application.persistentDataPath, "lp_health_events.txt");
+            try { File.WriteAllText(eventLogPath, ""); } catch { }   // each Play starts a clean event log
+            hasRunner = FindAnyObjectByType<LpTestRunner>() != null;   // leave room for its buttons on the right
+
+            // Placeholder cube (only when there is no real model): ICD bus 0.100 x 0.226 x 0.366 m.
+            // Body +Z (camera face) is Unity +Y, body +Y (wing axis) is Unity +Z.
+            if (spacecraftModel == null && spacecraftBody != null)
+                spacecraftBody.localScale = new Vector3(0.100f, 0.366f, 0.226f) * modelScale;
+
+            // The CAD model is in metres, so it needs the same exaggeration as the placeholder cube.
+            if (spacecraftModel != null)
+                spacecraftModel.transform.localScale = Vector3.one * modelScale;
+
+            if (sourceKind == SourceKind.CsvFile)
+            {
+                if (csvFile == null)
+                {
+                    Debug.LogError("VizController: drag sample_vr_frames.csv into the 'Csv File' slot.");
+                    enabled = false;
+                    return;
+                }
+                source = new CsvFrameSource(csvFile.text, csvFramesPerSecond, true);
+            }
+            else
+            {
+                source = new TcpFrameSource(host, port);
+            }
+
+            health.Team = teamName;
+            health.IsDeploymentShown = spacecraftModel != null;
+            source.Start();
+        }
+
+        void Update()
+        {
+            if (source == null) return;
+
+            // 1. take everything the reader thread has queued
+            StateFrame f;
+            while (source.TryDequeue(out f)) buffer.Push(f);
+
+            // 2. put a pose on screen: a frozen frame (tests), or the interpolated live pose
+            ScenePose pose;
+            if (frozen != null)
+            {
+                ApplyFrame(frozen, FrameBuffer.ToPose(frozen));
+                havePose = true;
+            }
+            else if (buffer.Sample(Clock.Now(), out pose))
+            {
+                ApplyFrame(buffer.Latest, pose);
+                havePose = true;
+            }
+
+            // 3. health, warning log, and the optional status reply once per second
+            fps = Mathf.Lerp(fps, 1f / Mathf.Max(Time.unscaledDeltaTime, 0.0001f), 0.05f);
+            health.IsRendering = havePose;
+            health.Fps = fps;
+            health.Update(source);
+            LogHealthTransition();
+
+            if (Time.unscaledTime >= nextStatusTime)
+            {
+                nextStatusTime = Time.unscaledTime + 1f;
+                long ack = buffer.Latest != null ? buffer.Latest.Seq : 0;
+                source.SendStatusLine(health.BuildStatusJson(ack));
+            }
+        }
+
+        /// <summary>Hold the display on one recorded frame (for looking at a given moment). Call Unfreeze to go live again.</summary>
+        public void FreezeAt(StateFrame f) { frozen = f; }
+        public void Unfreeze() { frozen = null; }
+
+        /// <summary>Adds a line to the health event log (for example "PAUSE pressed").</summary>
+        public void LogNote(string note)
+        {
+            string line = string.Format(CultureInfo.InvariantCulture, "t={0:0.00} s  NOTE: {1}", Time.unscaledTime, note);
+            healthEvents.Add(line);
+            Debug.Log("EOSAT1 " + line);
+            try { File.AppendAllText(eventLogPath, line + "\n"); } catch { }
+        }
+
+        /// <summary>
+        /// Puts one frame on screen. Public so the LP tests can drive exactly the same code path
+        /// the live display uses.
+        /// </summary>
+        public void ApplyFrame(StateFrame latest, ScenePose p)
+        {
+            // spacecraft at the origin, rotated as the simulator says
+            spacecraft.position = Vector3.zero;
+            spacecraft.rotation = p.Rot;
+
+            if (spacecraftModel != null) spacecraftModel.Apply(latest);
+
+            // Earth centre at -position (scaled)
+            earth.position = -p.PosKm * kmToUnits;
+            earth.localScale = Vector3.one * (2f * earthRadiusKm * kmToUnits);
+            float g = latest.GmstDeg * Mathf.Deg2Rad;
+            earth.rotation = AxisConverter.Quat(new Quaternion(0f, 0f, Mathf.Sin(g / 2f), Mathf.Cos(g / 2f)));
+
+            // Sun: light travels from the Sun towards the scene; dimmed in eclipse
+            if (sunLight != null)
+            {
+                sunLight.transform.rotation = Quaternion.LookRotation(-p.SunDir);
+                sunLight.intensity = baseSunIntensity * (latest.InEclipse ? 0f : latest.SunFraction);
+            }
+
+            // camera
+            if (cameraRig != null)
+            {
+                cameraRig.Apply(p);
+            }
+            else if (autoCamera && viewCamera != null)
+            {
+                Vector3 down = (-p.PosKm).normalized;
+                Vector3 side = Vector3.Cross(down, Vector3.up);
+                if (side.sqrMagnitude < 0.01f) side = Vector3.Cross(down, Vector3.right);
+                side.Normalize();
+                viewCamera.transform.position = -down * cameraUpDistance + side * cameraSideDistance;
+                viewCamera.transform.LookAt(Vector3.zero, -down);
+            }
+
+            // Axis check (turn Gizmos on in the Game view): red = body +X (flight), green = body +Y
+            // (wing axis), cyan = body +Z (camera face). When nadir-pointing, cyan must point at the Earth.
+            Debug.DrawRay(Vector3.zero, p.Rot * Vector3.right, Color.red);
+            Debug.DrawRay(Vector3.zero, p.Rot * Vector3.forward, Color.green);
+            Debug.DrawRay(Vector3.zero, p.Rot * Vector3.up, Color.cyan);
+
+            // live check: angle between the camera face and the direction to Earth's centre
+            nadirErrorDeg = Vector3.Angle(p.Rot * Vector3.up, -p.PosKm);
+
+            // what is on screen right now (read by the LP tests)
+            ShownStatus s;
+            s.WingPy = latest.WingPy.State.ToString();
+            s.WingMy = latest.WingMy.State.ToString();
+            s.Antenna = latest.Antenna.State.ToString();
+            s.Eclipse = latest.InEclipse;
+            s.SunIntensity = sunLight != null ? sunLight.intensity : -1f;
+            s.Model = spacecraftModel != null ? spacecraftModel.CurrentName : "";
+            Shown = s;
+        }
+
+        void LogHealthTransition()
+        {
+            if (health.Level == lastLevel) return;
+
+            double since = source.SecondsSinceLastFrame;
+            HealthEvent ev;
+            ev.Time = Time.unscaledTime;
+            ev.From = lastLevel;
+            ev.To = health.Level;
+            ev.SecondsSinceLastFrame = since;
+            healthTransitions.Add(ev);
+
+            string line = string.Format(CultureInfo.InvariantCulture,
+                "t={0:0.00} s  {1} -> {2}  (last frame {3} s ago, frames {4}, bad lines {5})",
+                Time.unscaledTime, lastLevel, health.Level,
+                double.IsInfinity(since) ? "never" : since.ToString("0.00", CultureInfo.InvariantCulture),
+                source.FramesReceived, source.BadLines);
+            lastLevel = health.Level;
+
+            healthEvents.Add(line);
+            Debug.Log("EOSAT1 health: " + line);
+            try { File.AppendAllText(eventLogPath, line + "\n"); } catch { }
+        }
+
+        void OnGUI()
+        {
+            if (source == null) return;
+
+            Event e = Event.current;
+            if (e != null && e.type == EventType.KeyDown && e.keyCode == KeyCode.I)
+            {
+                showInfo = !showInfo;
+                e.Use();
+            }
+
+            int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 30f), 11, 18);   // smaller text in a small Game view
+            bool alarm = health.Level == HealthLevel.Stale || health.Level == HealthLevel.BadData || health.Level == HealthLevel.Disconnected;
+            bool notOk = health.Level != HealthLevel.Ok;
+            bool jammed = Shown.Antenna == "Jammed";
+
+            // 1. translucent red tint: warns without hiding the spacecraft
+            if (alarm)
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), warnTexture);
+
+            // 2. text banners (always visible, even with the Info panel closed)
+            var banner = new GUIStyle(GUI.skin.label);
+            banner.fontSize = fs;
+            banner.fontStyle = FontStyle.Bold;
+            banner.alignment = TextAnchor.MiddleCenter;
+            banner.wordWrap = true;
+            banner.normal.textColor = WarnTextColor;
+            float bw = Mathf.Min(Screen.width * 0.6f, 760f);
+            float bh = fs * 2.6f;
+            float bx = (Screen.width - bw) * 0.5f;
+            float by = 10f;
+            if (notOk)
+            {
+                GUI.DrawTexture(new Rect(bx, by, bw, bh), panelTexture);
+                GUI.Label(new Rect(bx, by, bw, bh), "DATA WARNING: " + health.Message, banner);
+                by += bh + 4f;
+            }
+            if (jammed)
+            {
+                GUI.DrawTexture(new Rect(bx, by, bw, bh), panelTexture);
+                GUI.Label(new Rect(bx, by, bw, bh), "ANTENNA JAMMED - not fully deployed", banner);
+            }
+
+            // 3. the Info button, and the panel it opens
+            var btn = new GUIStyle(GUI.skin.button);
+            btn.fontSize = fs;
+            string label = (showInfo ? "Hide info" : "Info") + (notOk ? "   ! " + health.Level : "");
+            Color savedBg = GUI.backgroundColor;
+            GUI.backgroundColor = notOk ? new Color(1f, 0.6f, 0.3f) : Color.white;
+            float btnH = fs * 2f;
+            if (GUI.Button(new Rect(10f, 10f, Mathf.Max(120f, fs * 14f), btnH), label, btn))
+                showInfo = !showInfo;
+            GUI.backgroundColor = savedBg;
+
+            if (!showInfo) return;
+
+            var sb = new StringBuilder();
+            sb.AppendLine("Source: " + source.Description + (source.Connected ? "   [connected]" : "   [NOT connected]"));
+
+            StateFrame L = frozen != null ? frozen : buffer.Latest;
+            if (L != null)
+            {
+                sb.AppendLine("seq " + L.Seq + "   sim " + L.SimTimeUtc.ToString("HH:mm:ss") + "   met " + L.MetS.ToString("0") + " s   AOCS " + L.AocsMode
+                    + (frozen != null ? "   [FROZEN]" : ""));
+                sb.AppendLine("eclipse " + L.InEclipse + "   wing +Y " + L.WingPy.State + " " + L.WingPy.Fraction.ToString("0.00")
+                    + "   wing -Y " + L.WingMy.State + " " + L.WingMy.Fraction.ToString("0.00")
+                    + "   antenna " + L.Antenna.State);
+                if (spacecraftModel != null) sb.AppendLine("model shown: " + spacecraftModel.CurrentName);
+                sb.AppendLine("camera face vs Earth: " + nadirErrorDeg.ToString("0.0") + " deg   (about 0 once nadir-pointing)");
+            }
+            sb.AppendLine("frames " + source.FramesReceived + "   bad lines " + source.BadLines
+                + "   snaps " + buffer.SnapCount + "   duplicates ignored " + buffer.DuplicateCount);
+            sb.AppendLine("health: " + health.Level + " - " + health.Message
+                + "   status word " + health.StatusWord + " (0x" + health.StatusWord.ToString("X4") + ")");
+            sb.AppendLine("fps " + fps.ToString("0"));
+            if (!string.IsNullOrEmpty(source.LastError)) sb.AppendLine("last error: " + source.LastError);
+            int from = Mathf.Max(0, healthEvents.Count - 3);
+            for (int i = from; i < healthEvents.Count; i++) sb.AppendLine("event: " + healthEvents[i]);
+
+            var style = new GUIStyle(GUI.skin.label);
+            style.fontSize = fs;
+            style.wordWrap = true;
+            style.normal.textColor = health.Level == HealthLevel.Ok ? OkTextColor : WarnTextColor;
+
+            float maxWidth = hasRunner ? Screen.width * 0.5f - 20f : Screen.width - 20f;
+            float width = Mathf.Min(1100f, maxWidth);
+            string text = sb.ToString();
+            float height = style.CalcHeight(new GUIContent(text), width) + 6f;
+            float top = 10f + btnH + 6f;
+
+            // dark panel behind the text keeps the contrast high whatever is behind it (DC25)
+            GUI.DrawTexture(new Rect(5f, top, width + 10f, height + 4f), panelTexture);
+            GUI.Label(new Rect(10f, top + 2f, width, height), text, style);
+        }
+
+        void OnDestroy()
+        {
+            if (source != null) source.Dispose();
+        }
+    }
+}

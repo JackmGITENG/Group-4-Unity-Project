@@ -1,0 +1,245 @@
+using System;
+using System.Globalization;
+using System.IO;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using UnityEngine;
+
+namespace EOSAT1
+{
+    public enum DeployState { Unknown, Stowed, Deploying, Deployed, Jammed }
+
+    public struct DeployInfo
+    {
+        public DeployState State;
+        public float Fraction;   // 0..1 (wings); antenna has no fraction (0 or 1)
+    }
+
+    /// <summary>
+    /// One validated "state" frame. Vectors/quaternion are RAW simulator (ECI) values.
+    /// Run them through AxisConverter before using them in the scene.
+    /// </summary>
+    public class StateFrame
+    {
+        public long Seq;
+        public DateTime SimTimeUtc;
+        public double MetS;
+        public double Speed = 1.0;
+
+        public Vector3 PosEciKm;          // Earth centre at origin
+        public Quaternion QBodyToEci;     // [x,y,z,w], normalised
+        public Vector3 SunDirEci;         // unit vector
+        public bool InEclipse;
+        public float SunFraction = 1f;
+        public float GmstDeg;             // Earth rotation angle
+
+        public DeployInfo WingPy;
+        public DeployInfo WingMy;
+        public DeployInfo Antenna;
+        public float SadaAngleDeg;
+
+        public string AocsMode = "";
+        public string RawJson = "";       // for the raw-data panel (DC13)
+        public double ReceivedAtRealtime; // set by the receiver (Time.realtimeSinceStartupAsDouble)
+    }
+
+    public enum ParseKind { State, Hello, Ignored, Bad }
+
+    /// <summary>
+    /// Turns one line of text (one JSON object) into a StateFrame.
+    /// Never throws. Unknown fields and unknown message types are ignored (ICD rule 1);
+    /// lines that do not parse are reported as Bad so the caller can skip them (ICD rule 2).
+    /// </summary>
+    public static class FrameParser
+    {
+        public const string SchemaPrefix = "smo-vr/1";
+
+        public static ParseKind Parse(string line, out StateFrame frame, out string error)
+        {
+            frame = null;
+            error = null;
+
+            if (string.IsNullOrWhiteSpace(line))
+                return ParseKind.Ignored;
+
+            JObject root;
+            try
+            {
+                // DateParseHandling.None keeps sim_time as the original text. Without it Newtonsoft
+                // turns ISO date strings into DateTime values and loses the 'Z' and the milliseconds.
+                using (var sr = new StringReader(line))
+                using (var jr = new JsonTextReader(sr))
+                {
+                    jr.DateParseHandling = DateParseHandling.None;
+                    root = JObject.Load(jr);
+                }
+            }
+            catch (Exception e)
+            {
+                error = "not valid JSON: " + e.Message;
+                return ParseKind.Bad;
+            }
+
+            string type = root["type"] != null ? root["type"].ToString() : null;
+
+            if (type == "hello")
+            {
+                string schema = root["schema"] != null ? root["schema"].ToString() : null;
+                if (schema != null && schema != SchemaPrefix)
+                {
+                    error = "incompatible schema '" + schema + "' (this client supports " + SchemaPrefix + ")";
+                    return ParseKind.Bad;
+                }
+                return ParseKind.Hello;
+            }
+
+            if (type != "state")
+                return ParseKind.Ignored;
+
+            try
+            {
+                frame = BuildState(root);
+                frame.RawJson = line;
+                return ParseKind.State;
+            }
+            catch (Exception e)
+            {
+                frame = null;
+                error = e.Message;
+                return ParseKind.Bad;
+            }
+        }
+
+        // ------------------------------------------------------------------
+
+        static StateFrame BuildState(JObject r)
+        {
+            var f = new StateFrame();
+
+            f.Seq = (long)Num(Need(r, "seq"), "seq");
+
+            string t = Need(r, "sim_time").ToString();
+            DateTime dt;
+            if (!DateTime.TryParse(t, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out dt))
+                throw new FormatException("sim_time not a date: " + t);
+            f.SimTimeUtc = dt;
+
+            JToken met = Opt(r, "met_s");
+            if (met != null) f.MetS = Num(met, "met_s");
+            JToken spd = Opt(r, "speed");
+            if (spd != null) f.Speed = Num(spd, "speed");
+
+            f.PosEciKm = Vec3(r, "orbit.pos_eci_km");
+            if (f.PosEciKm.sqrMagnitude < 1f)
+                throw new FormatException("orbit.pos_eci_km is (almost) zero");
+
+            var qa = Need(r, "attitude.q_body_to_eci") as JArray;
+            if (qa == null || qa.Count != 4)
+                throw new FormatException("attitude.q_body_to_eci must have 4 numbers");
+            float qx = Num(qa[0], "q.x"), qy = Num(qa[1], "q.y"), qz = Num(qa[2], "q.z");
+            float qw = Num(qa[3], "q.w");
+            float n = Mathf.Sqrt(qx * qx + qy * qy + qz * qz + qw * qw);
+            if (n < 0.9f || n > 1.1f)
+                throw new FormatException("quaternion not unit length (|q| = " + n + ")");
+            f.QBodyToEci = new Quaternion(qx / n, qy / n, qz / n, qw / n);
+
+            Vector3 sun = Vec3(r, "sun.dir_eci");
+            if (sun.sqrMagnitude < 0.0001f)
+                throw new FormatException("sun.dir_eci is (almost) zero");
+            f.SunDirEci = sun.normalized;
+
+            JToken ecl = Need(r, "sun.in_eclipse");
+            if (ecl.Type != JTokenType.Boolean)
+                throw new FormatException("sun.in_eclipse must be true/false");
+            f.InEclipse = (bool)ecl;
+
+            JToken sf = Opt(r, "sun.sun_fraction");
+            f.SunFraction = sf != null ? Mathf.Clamp01(Num(sf, "sun.sun_fraction")) : (f.InEclipse ? 0f : 1f);
+
+            JToken gm = Opt(r, "earth.gmst_deg");
+            if (gm != null) f.GmstDeg = Num(gm, "earth.gmst_deg");
+
+            f.WingPy = Deploy(Opt(r, "deploy.wing_py"), true);
+            f.WingMy = Deploy(Opt(r, "deploy.wing_my"), true);
+            f.Antenna = Deploy(Opt(r, "deploy.antenna"), false);
+
+            JToken sada = Opt(r, "deploy.sada_angle_deg");
+            if (sada != null) f.SadaAngleDeg = Num(sada, "deploy.sada_angle_deg");
+
+            JToken aocs = Opt(r, "attitude.aocs_mode");
+            if (aocs != null) f.AocsMode = aocs.ToString();
+
+            return f;
+        }
+
+        static DeployInfo Deploy(JToken o, bool hasFraction)
+        {
+            var d = new DeployInfo { State = DeployState.Unknown, Fraction = 0f };
+            if (o == null) return d;
+
+            JToken s = (o as JObject) != null ? ((JObject)o)["state"] : null;
+            if (s != null) d.State = MapState(s.ToString());
+
+            JToken fr = (o as JObject) != null ? ((JObject)o)["fraction"] : null;
+            if (hasFraction && fr != null && (fr.Type == JTokenType.Float || fr.Type == JTokenType.Integer))
+                d.Fraction = Mathf.Clamp01((float)fr);
+            else
+                d.Fraction = d.State == DeployState.Deployed ? 1f : 0f;
+
+            return d;
+        }
+
+        static DeployState MapState(string s)
+        {
+            switch (s.ToUpperInvariant())
+            {
+                case "STOWED": return DeployState.Stowed;
+                case "DEPLOYING": return DeployState.Deploying;
+                case "DEPLOYED": return DeployState.Deployed;
+                case "JAMMED": return DeployState.Jammed;
+                default: return DeployState.Unknown;
+            }
+        }
+
+        // ---- small helpers: dotted path lookup + number checks --------------
+
+        static JToken Opt(JToken root, string path)
+        {
+            JToken t = root;
+            foreach (string key in path.Split('.'))
+            {
+                var o = t as JObject;
+                if (o == null) return null;
+                t = o[key];
+                if (t == null || t.Type == JTokenType.Null) return null;
+            }
+            return t;
+        }
+
+        static JToken Need(JToken root, string path)
+        {
+            JToken t = Opt(root, path);
+            if (t == null) throw new FormatException("missing field: " + path);
+            return t;
+        }
+
+        static float Num(JToken t, string name)
+        {
+            if (t.Type != JTokenType.Float && t.Type != JTokenType.Integer)
+                throw new FormatException(name + " is not a number");
+            float v = (float)t;
+            if (float.IsNaN(v) || float.IsInfinity(v))
+                throw new FormatException(name + " is NaN/Infinity");
+            return v;
+        }
+
+        static Vector3 Vec3(JToken root, string path)
+        {
+            var a = Need(root, path) as JArray;
+            if (a == null || a.Count != 3)
+                throw new FormatException(path + " must have 3 numbers");
+            return new Vector3(Num(a[0], path), Num(a[1], path), Num(a[2], path));
+        }
+    }
+}
