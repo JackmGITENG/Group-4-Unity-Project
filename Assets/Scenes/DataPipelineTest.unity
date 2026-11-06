@@ -26,7 +26,7 @@ RenderSettings:
   m_AmbientIntensity: 1
   m_AmbientMode: 0
   m_SubtractiveShadowColor: {r: 0.42, g: 0.478, b: 0.627, a: 1}
-  m_SkyboxMaterial: {fileID: 10304, guid: 0000000000000000f000000000000000, type: 0}
+  m_SkyboxMaterial: {fileID: 2100000, guid: 307eab692112de74eb2be38c6b56558b, type: 2}
   m_HaloStrength: 0.5
   m_FlareStrength: 1
   m_FlareFadeSpeed: 3
@@ -667,8 +667,8 @@ MonoBehaviour:
   autoCamera: 1
   cameraSideDistance: 2.2
   cameraUpDistance: 0.5
-  kmToUnits: 0.001
-  modelScale: 2
+  kmToUnits: 1
+  modelScale: 1
   earthRadiusKm: 6371
   teamName: Artemis3-GP4
 --- !u!1 &1093870085 stripped

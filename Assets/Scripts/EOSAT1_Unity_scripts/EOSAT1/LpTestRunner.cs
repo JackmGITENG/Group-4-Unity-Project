@@ -848,7 +848,7 @@ namespace EOSAT1
             cameraRig.Apply(np);
             Physics.SyncTransforms();
             RaycastHit eh;
-            bool earthBehind = Physics.Raycast(viz.spacecraft.position, cam.transform.forward, out eh, 100f)
+            bool earthBehind = Physics.Raycast(viz.spacecraft.position, cam.transform.forward, out eh, Mathf.Infinity)   // the Earth is ~500 units away at 1 unit = 1 km
                 && eh.collider != null && viz.earth != null
                 && (eh.collider.transform == viz.earth || eh.collider.transform.IsChildOf(viz.earth));
             sb.AppendLine(F("  view 1 at 1500 s (nadir-pointing): Earth is behind the spacecraft: {0}", earthBehind ? "yes" : "NO"));

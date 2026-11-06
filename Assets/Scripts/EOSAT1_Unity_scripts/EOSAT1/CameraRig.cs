@@ -21,7 +21,7 @@ namespace EOSAT1
     {
         public Camera cam;
         public Transform earth;
-        public float distance = 1.8f;      // scene units from the spacecraft
+        public float distance = 1.8f;      // metres from the spacecraft (1 unit = 1 m at modelScale 1); keep well under the altitude
 
         public static readonly string[] ViewNames =
         {

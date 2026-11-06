@@ -27,6 +27,9 @@ namespace EOSAT1
     /// the spacecraft sits at the origin, the Earth centre is at -position (scaled), the Sun is a
     /// directional light.
     ///
+    /// Scale: the spacecraft is true size (1 unit = 1 m). The Earth and the orbit use kmToUnits (default 1 unit = 1 km),
+    /// so the Earth is 1/1000 size but, seen from next to the spacecraft, has exactly its real apparent size.
+    ///
     /// On screen: a small "Info" button (top left) opens or closes the readout. A translucent red tint and a
     /// text banner appear whenever the data is late, lost or unreadable, and a banner shows while the antenna
     /// is JAMMED. Those warnings are always visible, even when the Info panel is closed.
@@ -65,9 +68,12 @@ namespace EOSAT1
         public float cameraSideDistance = 2.2f;
         public float cameraUpDistance = 0.5f;
 
-        [Header("Scale (demo values; the real scale modes come later)")]
-        public float kmToUnits = 0.001f;
-        public float modelScale = 2f;
+        [Header("Scale: spacecraft 1 unit = 1 m; Earth and orbit 'Km To Units' units per km")]
+        [Tooltip("1 = Earth and orbit at 1/1000 size. Radius and distance shrink together, so from next to the spacecraft " +
+                 "the Earth looks exactly real (camera error under 0.5 %). Keep it at 1 or more.")]
+        public float kmToUnits = 1f;
+        [Tooltip("1 = true size (the CAD model is in metres). Raise it only for an exaggerated, zoomed-out view.")]
+        public float modelScale = 1f;
         public float earthRadiusKm = 6371f;
         public string teamName = "Artemis3-GP4";
 
@@ -122,6 +128,16 @@ namespace EOSAT1
             // The CAD model is in metres, so it needs the same exaggeration as the placeholder cube.
             if (spacecraftModel != null)
                 spacecraftModel.transform.localScale = Vector3.one * modelScale;
+
+            // Clip planes for the split scale: the spacecraft (1 unit = 1 m) can be very close to the camera,
+            // while the far side of the Earth is about (orbit radius + Earth radius) * kmToUnits away (~13,000 units).
+            Camera clipCam = cameraRig != null && cameraRig.cam != null ? cameraRig.cam : viewCamera;
+            if (clipCam == null) clipCam = Camera.main;
+            if (clipCam != null)
+            {
+                clipCam.nearClipPlane = 0.01f;
+                clipCam.farClipPlane = Mathf.Max(1000f, 4f * earthRadiusKm * kmToUnits);   // orbits up to ~12,000 km altitude
+            }
 
             if (sourceKind == SourceKind.CsvFile)
             {
