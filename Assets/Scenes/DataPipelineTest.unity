@@ -693,6 +693,7 @@ GameObject:
   - component: {fileID: 1161200397}
   - component: {fileID: 1161200396}
   - component: {fileID: 1161200395}
+  - component: {fileID: 1161200399}
   m_Layer: 0
   m_Name: Earth
   m_TagString: Untagged
@@ -746,7 +747,7 @@ MeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: 31321ba15b8f8eb4c954353edc038b1d, type: 2}
+  - {fileID: 2100000, guid: 672256600cfd6df42841b5878b565d05, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -793,6 +794,21 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1161200399
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1161200394}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4ec42017206703549a1ecd50bd6bd3de, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.EarthMesh
+  longitudeSegments: 512
+  latitudeSegments: 256
+  wgs84Shape: 1
 --- !u!1 &1416582226 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 564ce0b4383eac145bfcbfe3230c1fbb, type: 3}

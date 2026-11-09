@@ -74,6 +74,7 @@ namespace EOSAT1
         public float kmToUnits = 1f;
         [Tooltip("1 = true size (the CAD model is in metres). Raise it only for an exaggerated, zoomed-out view.")]
         public float modelScale = 1f;
+        [Tooltip("Only used when the Earth has no EarthMesh component. With EarthMesh the WGS84 equatorial radius (6378.137 km) is used.")]
         public float earthRadiusKm = 6371f;
         public string teamName = "Artemis3-GP4";
 
@@ -90,6 +91,10 @@ namespace EOSAT1
         bool havePose;
         bool showInfo;
         bool hasRunner;
+        EarthMesh earthMesh;
+
+        /// <summary>Radius the Earth object is scaled to: WGS84 equatorial with EarthMesh, otherwise earthRadiusKm.</summary>
+        public float EarthScaleRadiusKm { get { return earthMesh != null ? EarthMesh.EquatorialRadiusKm : earthRadiusKm; } }
         HealthLevel lastLevel = HealthLevel.WaitingForData;
         Texture2D panelTexture;
         Texture2D warnTexture;
@@ -119,6 +124,17 @@ namespace EOSAT1
             eventLogPath = Path.Combine(Application.persistentDataPath, "lp_health_events.txt");
             try { File.WriteAllText(eventLogPath, ""); } catch { }   // each Play starts a clean event log
             hasRunner = FindAnyObjectByType<LpTestRunner>() != null;   // leave room for its buttons on the right
+
+            if (earth != null)
+            {
+                earthMesh = earth.GetComponent<EarthMesh>();
+                if (earthMesh == null)
+                    Debug.LogWarning("VizController: add the EarthMesh component to the Earth so the map lines up with Greenwich and the poles.");
+                // A 13,000-unit shadow caster would wreck the spacecraft's shadow resolution. Eclipse is handled by the
+                // Sun intensity, so the Earth does not need to cast shadows.
+                Renderer er = earth.GetComponent<Renderer>();
+                if (er != null) er.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
 
             // Placeholder cube (only when there is no real model): ICD bus 0.100 x 0.226 x 0.366 m.
             // Body +Z (camera face) is Unity +Y, body +Y (wing axis) is Unity +Z.
@@ -222,7 +238,9 @@ namespace EOSAT1
 
             // Earth centre at -position (scaled)
             earth.position = -p.PosKm * kmToUnits;
-            earth.localScale = Vector3.one * (2f * earthRadiusKm * kmToUnits);
+            earth.localScale = Vector3.one * (2f * EarthScaleRadiusKm * kmToUnits);
+            // Earth-fixed -> ECI is a rotation of GMST about the pole. EarthMesh builds the mesh in Earth-fixed axes
+            // (Greenwich = local +X, North Pole = local +Y), so this puts every city where the simulator says it is.
             float g = latest.GmstDeg * Mathf.Deg2Rad;
             earth.rotation = AxisConverter.Quat(new Quaternion(0f, 0f, Mathf.Sin(g / 2f), Mathf.Cos(g / 2f)));
 
@@ -360,6 +378,10 @@ namespace EOSAT1
                     + "   wing -Y " + L.WingMy.State + " " + L.WingMy.Fraction.ToString("0.00")
                     + "   antenna " + L.Antenna.State);
                 if (spacecraftModel != null) sb.AppendLine("model shown: " + spacecraftModel.CurrentName);
+                double belowLat, belowLon;
+                EarthMesh.PointBelow(L.PosEciKm, L.GmstDeg, earthMesh == null || earthMesh.wgs84Shape, out belowLat, out belowLon);
+                sb.AppendLine("over the Earth at lat " + belowLat.ToString("0.00", CultureInfo.InvariantCulture)
+                    + ", lon " + belowLon.ToString("0.00", CultureInfo.InvariantCulture) + "   (+ = north / east; check against a map)");
                 sb.AppendLine("camera face vs Earth: " + nadirErrorDeg.ToString("0.0") + " deg   (about 0 once nadir-pointing)");
             }
             sb.AppendLine("frames " + source.FramesReceived + "   bad lines " + source.BadLines

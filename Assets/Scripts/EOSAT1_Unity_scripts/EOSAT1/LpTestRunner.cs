@@ -861,6 +861,91 @@ namespace EOSAT1
             report = sb.ToString();
         }
 
+        // ------------------------------------------------------------------ test 10
+
+        /// <summary>
+        /// Earth map orientation. For every frame a ray goes from the spacecraft to the Earth's centre and hits the real
+        /// Earth mesh; the texture coordinate it hits is turned back into latitude/longitude and compared with plain maths
+        /// on the raw CSV values (rotate the ECI position by -GMST). This checks the mesh, its texture mapping, the axis
+        /// swap, the GMST rotation and the scaling together.
+        /// </summary>
+        void RunEarthMap()
+        {
+            string why = NeedViz();
+            if (why == null && csv5s == null) why = "Assign 'Csv5s' (sample_vr_frames.csv).";
+            EarthMesh em = viz != null && viz.earth != null ? viz.earth.GetComponent<EarthMesh>() : null;
+            if (why == null && (em == null || em.GeneratedMesh == null)) why = "Add the EarthMesh component to the Earth object (and run in Play mode).";
+            if (why != null) { report = why; return; }
+
+            const double TolDeg = 0.05;                      // about 5 km on the ground
+            List<StateFrame> frames = LoadFrames(csv5s);
+            Collider[] existing = viz.earth.GetComponents<Collider>();
+            bool[] wasOn = new bool[existing.Length];
+            for (int i = 0; i < existing.Length; i++) { wasOn[i] = existing[i].enabled; existing[i].enabled = false; }
+            MeshCollider mc = viz.earth.gameObject.AddComponent<MeshCollider>();
+            mc.sharedMesh = em.GeneratedMesh;
+
+            int n = 0, missed = 0;
+            double worstLat = 0, worstLon = 0, worstKm = 0;
+            var spot = new StringBuilder();
+            double e2 = em.wgs84Shape ? EarthMesh.E2 : 0.0;
+            try
+            {
+                foreach (StateFrame f in frames)
+                {
+                    viz.ApplyFrame(f, FrameBuffer.ToPose(f));
+                    Physics.SyncTransforms();
+
+                    Vector3 from = viz.spacecraft.position;
+                    RaycastHit hit;
+                    if (!mc.Raycast(new Ray(from, (viz.earth.position - from).normalized), out hit, float.MaxValue)) { missed++; continue; }
+                    double sceneLon = hit.textureCoord.x * 360.0 - 180.0;
+                    double sceneLat = hit.textureCoord.y * 180.0 - 90.0;
+
+                    // expected, from the raw numbers only: Earth-fixed position, then latitude/longitude on the map
+                    double g = f.GmstDeg * Math.PI / 180.0;
+                    double x = f.PosEciKm.x * Math.Cos(g) + f.PosEciKm.y * Math.Sin(g);
+                    double y = -f.PosEciKm.x * Math.Sin(g) + f.PosEciKm.y * Math.Cos(g);
+                    double z = f.PosEciKm.z;
+                    double geocentric = Math.Atan2(z, Math.Sqrt(x * x + y * y));
+                    double expLat = Math.Atan(Math.Tan(geocentric) / (1.0 - e2)) * 180.0 / Math.PI;
+                    double expLon = Math.Atan2(y, x) * 180.0 / Math.PI;
+
+                    double dLat = Math.Abs(sceneLat - expLat);
+                    double dLon = Math.Abs(sceneLon - expLon);
+                    if (dLon > 180.0) dLon = 360.0 - dLon;                     // the map seam at 180 degrees
+                    double km = Math.Sqrt(dLat * dLat + Math.Pow(dLon * Math.Cos(expLat * Math.PI / 180.0), 2)) * 111.32;
+                    n++;
+                    worstLat = Math.Max(worstLat, dLat);
+                    worstLon = Math.Max(worstLon, dLon * Math.Cos(expLat * Math.PI / 180.0));
+                    worstKm = Math.Max(worstKm, km);
+                    if (Math.Abs(f.MetS - 300) < 0.5 || Math.Abs(f.MetS - 2500) < 0.5 || Math.Abs(f.MetS - 4500) < 0.5)
+                        spot.AppendLine(F("    met {0:0} s: below the spacecraft lat {1:0.00}, lon {2:0.00} (expected {3:0.00}, {4:0.00})",
+                            f.MetS, sceneLat, sceneLon, expLat, expLon));
+                }
+            }
+            finally
+            {
+                mc.enabled = false;          // Destroy only happens at the end of the frame; switch it off now
+                Destroy(mc);
+                for (int i = 0; i < existing.Length; i++) existing[i].enabled = wasOn[i];
+                Physics.SyncTransforms();
+            }
+
+            bool pass = n > 0 && missed == 0 && worstLat <= TolDeg && worstLon <= TolDeg;
+            var sb = new StringBuilder();
+            sb.AppendLine("LP1  TEST 10 - Earth map orientation (Greenwich on +X, poles on the axis, GMST rotation)");
+            sb.AppendLine(F("  frames checked: {0}; rays that missed the Earth: {1}", n, missed));
+            sb.AppendLine(F("  worst error of the point below the spacecraft: latitude {0:0.0000} deg, longitude {1:0.0000} deg (east-west), {2:0.00} km on the ground",
+                worstLat, worstLon, worstKm));
+            sb.AppendLine(F("  mesh {0}, shape {1}", em.GeneratedMesh.name, em.wgs84Shape ? "WGS84 ellipsoid" : "sphere"));
+            sb.Append(spot.ToString());
+            sb.AppendLine(F("  criterion: every frame within {0} deg  ->  {1}", TolDeg, pass ? "PASS" : "FAIL"));
+            sb.AppendLine("  By eye: press 'Show 300 s', open Info, and check that the Earth behind the spacecraft in view 1 is the place");
+            sb.AppendLine("  at the latitude/longitude the Info panel prints (any world map or Google Earth).");
+            report = sb.ToString();
+        }
+
         // ------------------------------------------------------------------ test 7 helpers
 
         static double Linear(float c)
@@ -967,7 +1052,7 @@ namespace EOSAT1
         void RunAllOffline()
         {
             var all = new StringBuilder();
-            Action[] tests = { RunAttitudeAndDirections, RunProportions, RunBadInput, RunSmoothness, RunDeploymentAndEclipse, RunFourViews, RunContrast };
+            Action[] tests = { RunAttitudeAndDirections, RunProportions, RunBadInput, RunSmoothness, RunDeploymentAndEclipse, RunFourViews, RunEarthMap, RunContrast };
             foreach (Action t in tests)
             {
                 try { t(); all.AppendLine(report); }
@@ -1003,13 +1088,14 @@ namespace EOSAT1
             if (GUILayout.Button(collapsed ? "LP tests" : "Hide LP tests", btn)) collapsed = !collapsed;
             if (!collapsed)
             {
-                if (GUILayout.Button("RUN ALL offline tests (1, 2, 9, 3, 4, 5, 6, 7 helper)", btn)) Run(RunAllOffline);
+                if (GUILayout.Button("RUN ALL offline tests (1, 2, 9, 3, 4, 5, 6, 10, 7 helper)", btn)) Run(RunAllOffline);
                 if (GUILayout.Button("Tests 1 + 2   LP1: attitude, Sun and Earth directions", btn)) Run(RunAttitudeAndDirections);
                 if (GUILayout.Button("Test 9   LP1: model proportions", btn)) Run(RunProportions);
                 if (GUILayout.Button("Test 3   LP2: bad input", btn)) Run(RunBadInput);
                 if (GUILayout.Button("Test 4   LP2: interpolation smoothness", btn)) Run(RunSmoothness);
                 if (GUILayout.Button("Test 5   LP3: deployment and eclipse", btn)) Run(RunDeploymentAndEclipse);
                 if (GUILayout.Button("Test 6   LP4: four views", btn)) Run(RunFourViews);
+                if (GUILayout.Button("Test 10   LP1: Earth map orientation", btn)) Run(RunEarthMap);
                 if (GUILayout.Button("Test 7 helper: text contrast", btn)) Run(RunContrast);
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Show 300 s", btn)) ShowMoment(300);
