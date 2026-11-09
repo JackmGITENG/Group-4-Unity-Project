@@ -13,6 +13,8 @@ namespace EOSAT1
     ///   3  Spacecraft-fixed camera fixed in the spacecraft's own axes, looking along the camera direction:
     ///                       the spacecraft stays still in view and the world rotates around it.
     ///   4  Free orbit       drag with the mouse to go round the spacecraft, scroll wheel to zoom.
+    ///   5  Towards the Sun  camera on the side away from the Sun, looking past the spacecraft towards the Sun
+    ///                       (extra view: shows where the Sun is, also through the see-through Earth in eclipse).
     ///
     /// If a camera ends up inside the Earth sphere the Earth is hidden for that frame (cut away), so it can
     /// never hide the spacecraft. Keys 1-4 or the on-screen buttons change the view (one input).
@@ -28,7 +30,8 @@ namespace EOSAT1
             "1  Earth behind",
             "2  Opposite (zenith)",
             "3  Spacecraft-fixed",
-            "4  Free orbit (drag)"
+            "4  Free orbit (drag)",
+            "5  Towards the Sun"
         };
 
         public int CurrentIndex { get; private set; }
@@ -95,6 +98,14 @@ namespace EOSAT1
                     up = p.Rot * Vector3.right;
                     break;
                 }
+                case 4:   // towards the Sun: spacecraft in the middle, Sun about 17 deg off-centre so the body does not hide it
+                {
+                    Vector3 sun = p.SunDir.sqrMagnitude > 1e-6f ? p.SunDir.normalized : Vector3.forward;
+                    Vector3 side = Perp(sun);
+                    pos = -sun * distance + side * (0.3f * distance);
+                    up = SafeUp(-pos);
+                    break;
+                }
                 default:  // free orbit
                 {
                     pos = Quaternion.Euler(pitch, yaw, 0f) * (Vector3.back * distance);
@@ -140,6 +151,7 @@ namespace EOSAT1
                         case KeyCode.Alpha2: SetView(1); break;
                         case KeyCode.Alpha3: SetView(2); break;
                         case KeyCode.Alpha4: SetView(3); break;
+                        case KeyCode.Alpha5: SetView(4); break;
                     }
                 }
                 else if (CurrentIndex == 3 && e.type == EventType.MouseDrag && e.button == 0)

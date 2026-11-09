@@ -76,6 +76,14 @@ namespace EOSAT1
         public float modelScale = 1f;
         [Tooltip("Only used when the Earth has no EarthMesh component. With EarthMesh the WGS84 equatorial radius (6378.137 km) is used.")]
         public float earthRadiusKm = 6371f;
+
+        [Header("Sun disc and see-through Earth in eclipse")]
+        [Tooltip("Optional: a Sphere with an Unlit material. It is placed in the Sun's direction, behind the Earth.")]
+        public Transform sunDisc;
+        [Tooltip("1 = the Sun's real apparent size (0.53 deg across). Raise it to make the Sun easier to spot.")]
+        public float sunDiscSizeMultiplier = 1f;
+        [Tooltip("Earth opacity in full eclipse (1 = solid, 0 = invisible). Needs EarthMat set to Surface Type: Transparent.")]
+        [Range(0f, 1f)] public float earthAlphaInEclipse = 0.45f;
         public string teamName = "Artemis3-GP4";
 
         IFrameSource source;
@@ -92,6 +100,16 @@ namespace EOSAT1
         bool showInfo;
         bool hasRunner;
         EarthMesh earthMesh;
+        Renderer earthRenderer;
+        MaterialPropertyBlock earthBlock;
+        Color earthBaseColor = Color.white;
+        Renderer[] sunRenderers;
+        Color[] sunBaseColors;
+        MaterialPropertyBlock sunBlock;
+        float sunDiscDistance = 20000f;
+        static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");   // URP
+        static readonly int ColorId = Shader.PropertyToID("_Color");           // built-in
+        const double SunAngularDiameterDeg = 0.533;
 
         /// <summary>Radius the Earth object is scaled to: WGS84 equatorial with EarthMesh, otherwise earthRadiusKm.</summary>
         public float EarthScaleRadiusKm { get { return earthMesh != null ? EarthMesh.EquatorialRadiusKm : earthRadiusKm; } }
@@ -134,6 +152,38 @@ namespace EOSAT1
                 // Sun intensity, so the Earth does not need to cast shadows.
                 Renderer er = earth.GetComponent<Renderer>();
                 if (er != null) er.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+                // see-through Earth in eclipse: remember the material's own colour, check it can be transparent
+                earthRenderer = er;
+                earthBlock = new MaterialPropertyBlock();
+                Material em = er != null ? er.sharedMaterial : null;
+                if (em != null)
+                {
+                    if (em.HasProperty(BaseColorId)) earthBaseColor = em.GetColor(BaseColorId);
+                    else if (em.HasProperty(ColorId)) earthBaseColor = em.GetColor(ColorId);
+                    if (earthAlphaInEclipse < 1f && em.HasProperty("_Surface") && em.GetFloat("_Surface") < 0.5f)
+                        Debug.LogWarning("VizController: the Earth material is Opaque, so it cannot fade in eclipse. " +
+                                         "Select EarthMat and set Surface Type to Transparent.");
+                }
+            }
+
+            // Sun disc: purely visual, so no collider (it must not get in the way of the LP test raycasts) and no shadow
+            if (sunDisc != null)
+            {
+                foreach (Collider c in sunDisc.GetComponentsInChildren<Collider>()) Destroy(c);
+                sunRenderers = sunDisc.GetComponentsInChildren<Renderer>();
+                sunBaseColors = new Color[sunRenderers.Length];
+                sunBlock = new MaterialPropertyBlock();
+                for (int i = 0; i < sunRenderers.Length; i++)
+                {
+                    Renderer r = sunRenderers[i];
+                    r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                    r.receiveShadows = false;
+                    Material sm = r.sharedMaterial;
+                    sunBaseColors[i] = sm == null ? Color.white
+                        : sm.HasProperty(BaseColorId) ? sm.GetColor(BaseColorId)
+                        : sm.HasProperty(ColorId) ? sm.GetColor(ColorId) : Color.white;
+                }
             }
 
             // Placeholder cube (only when there is no real model): ICD bus 0.100 x 0.226 x 0.366 m.
@@ -249,6 +299,50 @@ namespace EOSAT1
             {
                 sunLight.transform.rotation = Quaternion.LookRotation(-p.SunDir);
                 sunLight.intensity = baseSunIntensity * (latest.InEclipse ? 0f : latest.SunFraction);
+            }
+
+            // Sun disc: true direction and true apparent size, but placed CLOSE: between the spacecraft and the Earth's
+            // surface (80 % of the altitude, ~400 units). Very distant objects get cut off by the camera's depth limits
+            // when looked at straight on; this distance is safe in every view. Apparent size is distance-independent,
+            // and the camera stays within a few metres of the origin, so the direction error is about 0.3 deg at most.
+            // Being nearer than the Earth also means the disc stays visible in eclipse (the team's "where is the Sun" aid);
+            // it is dimmed there so it reads as being behind the see-through Earth.
+            if (sunDisc != null)
+            {
+                float altitudeUnits = (p.PosKm.magnitude - EarthScaleRadiusKm) * kmToUnits;
+                sunDiscDistance = Mathf.Max(20f, 0.8f * altitudeUnits);
+                float radius = sunDiscDistance * Mathf.Tan((float)(SunAngularDiameterDeg * 0.5) * Mathf.Deg2Rad) * sunDiscSizeMultiplier;
+                sunDisc.position = p.SunDir * sunDiscDistance;
+                sunDisc.localScale = Vector3.one * (2f * radius);
+
+                float sunlitNow = latest.InEclipse ? 0f : latest.SunFraction;
+                float brightness = Mathf.Lerp(1f - 0.5f * earthAlphaInEclipse, 1f, sunlitNow);
+                if (sunRenderers != null)
+                {
+                    for (int i = 0; i < sunRenderers.Length; i++)
+                    {
+                        if (sunRenderers[i] == null) continue;
+                        Color c = sunBaseColors[i] * brightness;
+                        c.a = sunBaseColors[i].a;
+                        sunRenderers[i].GetPropertyBlock(sunBlock);
+                        sunBlock.SetColor(BaseColorId, c);
+                        sunBlock.SetColor(ColorId, c);
+                        sunRenderers[i].SetPropertyBlock(sunBlock);
+                    }
+                }
+            }
+
+            // See-through Earth: follows the same sunlight fraction as the light, so it fades through the penumbra
+            // and is only partly see-through while the data says the spacecraft is in the Earth's shadow.
+            if (earthRenderer != null)
+            {
+                float sunlit = latest.InEclipse ? 0f : latest.SunFraction;
+                Color c = earthBaseColor;
+                c.a = earthBaseColor.a * Mathf.Lerp(earthAlphaInEclipse, 1f, sunlit);
+                earthRenderer.GetPropertyBlock(earthBlock);
+                earthBlock.SetColor(BaseColorId, c);
+                earthBlock.SetColor(ColorId, c);
+                earthRenderer.SetPropertyBlock(earthBlock);
             }
 
             // camera
@@ -382,6 +476,12 @@ namespace EOSAT1
                 EarthMesh.PointBelow(L.PosEciKm, L.GmstDeg, earthMesh == null || earthMesh.wgs84Shape, out belowLat, out belowLon);
                 sb.AppendLine("over the Earth at lat " + belowLat.ToString("0.00", CultureInfo.InvariantCulture)
                     + ", lon " + belowLon.ToString("0.00", CultureInfo.InvariantCulture) + "   (+ = north / east; check against a map)");
+                if (sunDisc != null)
+                {
+                    Camera mc = cameraRig != null && cameraRig.cam != null ? cameraRig.cam : Camera.main;
+                    sb.AppendLine("Sun disc " + sunDiscDistance.ToString("0") + " units away, size x" + sunDiscSizeMultiplier.ToString("0.#")
+                        + "   camera '" + (mc != null ? mc.name : "?") + "' draws to " + (mc != null ? mc.farClipPlane.ToString("0") : "?"));
+                }
                 sb.AppendLine("camera face vs Earth: " + nadirErrorDeg.ToString("0.0") + " deg   (about 0 once nadir-pointing)");
             }
             sb.AppendLine("frames " + source.FramesReceived + "   bad lines " + source.BadLines

@@ -855,7 +855,7 @@ namespace EOSAT1
 
             cameraRig.SetView(savedView);
             bool pass = okCount == total && earthBehind;
-            sb.AppendLine(F("  criterion: 4 of 4 views at 5 of 5 checkpoints, Earth behind in view 1  ->  {0} of {1}  {2}", okCount, total, pass ? "PASS" : "FAIL"));
+            sb.AppendLine(F("  criterion: {3} of {3} views at 5 of 5 checkpoints, Earth behind in view 1  ->  {0} of {1}  {2}", okCount, total, pass ? "PASS" : "FAIL", CameraRig.ViewNames.Length));
             sb.AppendLine("  switching views takes 1 input (keys 1-4 or one click); the limit is 2 inputs.");
             sb.AppendLine("  checkpoints (met): 0, 200, 400, 700, 900 s");
             report = sb.ToString();
