@@ -127,6 +127,8 @@ namespace EOSAT1
         public IList<HealthEvent> HealthTransitions { get { return healthTransitions; } }
         public string EventLogPath { get { return eventLogPath; } }
         public bool IsFrozen { get { return frozen != null; } }
+        /// <summary>The frame on screen right now (the frozen one, or the newest live one). Null before the first frame.</summary>
+        public StateFrame CurrentFrame { get { return frozen != null ? frozen : buffer.Latest; } }
 
         void Start()
         {
@@ -284,7 +286,7 @@ namespace EOSAT1
             spacecraft.position = Vector3.zero;
             spacecraft.rotation = p.Rot;
 
-            if (spacecraftModel != null) spacecraftModel.Apply(latest);
+            if (spacecraftModel != null) spacecraftModel.Apply(latest, p);   // p carries the smoothed wing fractions
 
             // Earth centre at -position (scaled)
             earth.position = -p.PosKm * kmToUnits;

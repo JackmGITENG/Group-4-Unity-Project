@@ -747,7 +747,8 @@ namespace EOSAT1
                 bool eEcl = r["sun_in_eclipse"] == "1";
                 bool wingsOut = ePy == "DEPLOYED" && eMy == "DEPLOYED";
                 bool antOut = eAnt == "DEPLOYED";
-                GameObject target = wingsOut ? (antOut ? sm.fullyDeployed : sm.wingsOnly) : (antOut ? sm.antennaOnly : sm.baseModel);
+                GameObject target = sm.IsArticulated ? sm.articulatedModel
+                    : wingsOut ? (antOut ? sm.fullyDeployed : sm.wingsOnly) : (antOut ? sm.antennaOnly : sm.baseModel);
                 string eModel = target != null ? target.name : "(slot empty)";
 
                 bool okAnt = string.Equals(s.Antenna, eAnt, StringComparison.OrdinalIgnoreCase);
@@ -774,7 +775,9 @@ namespace EOSAT1
             ShownStatus js = viz.Shown;
             jf.Antenna = savedAntenna;
             seen.Add(js.Antenna);
-            bool jamOk = js.Antenna == "Jammed" && sm.baseModel != null && js.Model == sm.baseModel.name;
+            GameObject stowedLook = sm.IsArticulated ? sm.articulatedModel : sm.baseModel;
+            bool jamOk = js.Antenna == "Jammed" && stowedLook != null && js.Model == stowedLook.name
+                && (!sm.IsArticulated || sm.AntennaShown < 0.01f);   // articulated: the jammed antenna must not be drawn out
             sb.AppendLine(F("  JAMMED check (frame at 650 s edited so the antenna is JAMMED): shown antenna {0}, model {1}  {2}", js.Antenna, js.Model, jamOk ? "ok" : "MISMATCH"));
             sb.AppendLine("    the jammed antenna is drawn as NOT out; the spacecraft blinks red and a red banner reads ANTENNA JAMMED");
 
