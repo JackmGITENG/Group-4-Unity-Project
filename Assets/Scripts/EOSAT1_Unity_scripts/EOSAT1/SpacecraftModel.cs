@@ -55,6 +55,12 @@ namespace EOSAT1
         [Header("Optional")]
         public GameObject jamMarker;        // e.g. a small red sphere near the antenna base
 
+        [Header("Centring")]
+        [Tooltip("Shift the model once at start so the middle of the stowed spacecraft sits exactly on the Spacecraft " +
+                 "object's origin: the point the data's position refers to, the point it rotates about, the point the " +
+                 "cameras look at and where the orbit line passes. Untick to keep the model where the CAD export put it.")]
+        public bool centreOnOrigin = true;
+
         public string CurrentName { get; private set; }
         public bool IsArticulated { get { return articulatedModel != null; } }
         public float WingDeployedAngle { get { return wingDeployedAngleDeg; } }
@@ -92,6 +98,7 @@ namespace EOSAT1
 
         void Apply(StateFrame f, float pyFraction, float myFraction)
         {
+            CentreOnce();
             bool antennaOut = f.Antenna.State == DeployState.Deployed;
             bool jammed = f.Antenna.State == DeployState.Jammed;
 
@@ -117,6 +124,33 @@ namespace EOSAT1
             bool blink = jammed && Mathf.Repeat(Time.unscaledTime, 1f) < 0.5f;
             if (jamMarker != null) jamMarker.SetActive(blink);
             SetTint(blink);
+        }
+
+        bool centred;
+
+        /// <summary>
+        /// Moves this object (ModelRoot) so the centre of the stowed model lands on its parent's origin. Runs once,
+        /// before any wing is moved, after VizController has applied the model scale.
+        /// </summary>
+        void CentreOnce()
+        {
+            if (centred) return;
+            centred = true;
+            if (!centreOnOrigin || transform.parent == null) return;
+            GameObject src = articulatedModel != null ? articulatedModel : baseModel;
+            if (src == null) return;
+
+            bool wasActive = src.activeSelf;
+            src.SetActive(true);
+            Renderer[] rs = src.GetComponentsInChildren<Renderer>();
+            if (rs.Length > 0)
+            {
+                Bounds b = rs[0].bounds;
+                for (int i = 1; i < rs.Length; i++) b.Encapsulate(rs[i].bounds);
+                Vector3 offset = transform.parent.InverseTransformPoint(b.center);   // centre relative to the parent's origin
+                transform.localPosition -= offset;
+            }
+            src.SetActive(wasActive);
         }
 
         void SaveStowedPose()
