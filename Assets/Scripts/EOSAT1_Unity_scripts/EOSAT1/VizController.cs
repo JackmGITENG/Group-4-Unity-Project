@@ -408,6 +408,18 @@ namespace EOSAT1
             try { File.AppendAllText(eventLogPath, line + "\n"); } catch { }
         }
 
+        private float cameraTestEndsAt;
+        private CameraRig testCameraRig;
+
+private static readonly string[] testViewNames =
+{
+    "Earth behind",
+    "Opposite (zenith)",
+    "Spacecraft-fixed",
+    "Free orbit (drag)",
+    "Towards the Sun"
+};
+    [SerializeField] private LpTestRunner lpTestRunner;
         void OnGUI()
         {
             if (source == null) return;
@@ -461,6 +473,48 @@ namespace EOSAT1
             if (GUI.Button(new Rect(10f, 10f, Mathf.Max(120f, fs * 14f), btnH), label, btn))
                 showInfo = !showInfo;
             GUI.backgroundColor = savedBg;
+if (gameObject.scene.name == "V1_Rose_Tests" && !showInfo)
+{
+    float testY = 10f + btnH + 6f;
+    var testButton = new GUIStyle(btn);
+    testButton.fontSize = Mathf.Max(11, fs - 2);
+
+    bool showViewCheck = lpTestRunner != null && lpTestRunner.AreTestsVisible;
+var viewCheckLabel = new GUIContent("View Check");
+float viewCheckWidth = testButton.CalcSize(viewCheckLabel).x + 8f;
+float currentViewX = showViewCheck ? 10f + viewCheckWidth + 8f : 10f;
+
+if (showViewCheck &&
+    GUI.Button(new Rect(10f, testY, viewCheckWidth, 24f), viewCheckLabel, testButton))
+    {
+        cameraTestEndsAt = Time.unscaledTime + 60f;
+    }
+if (testCameraRig == null)
+{
+    testCameraRig = FindFirstObjectByType<CameraRig>();
+}
+
+if (testCameraRig != null)
+{
+    int viewIndex = testCameraRig.CurrentIndex;
+    if (viewIndex >= 0 && viewIndex < testViewNames.Length)
+    {
+        GUI.Box(new Rect(currentViewX, testY, 240f, 24f),
+            $"Current View: {testViewNames[viewIndex]}");
+    }
+}
+    if (cameraTestEndsAt > 0f)
+    {
+        int secondsLeft = Mathf.Max(0,
+            Mathf.CeilToInt(cameraTestEndsAt - Time.unscaledTime));
+
+        string message = secondsLeft > 0
+            ? $"{secondsLeft}s | Name the active view.\nSwitch views, then name the new view."
+            : "Time is up.";
+
+        GUI.Box(new Rect(10f, testY + 30f, 280f, 48f), message);
+    }
+}
 
             if (!showInfo) return;
 

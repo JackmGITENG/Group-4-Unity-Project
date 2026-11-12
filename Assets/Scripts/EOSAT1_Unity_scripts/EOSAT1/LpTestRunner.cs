@@ -993,6 +993,7 @@ namespace EOSAT1
 
         void PauseReplay()
         {
+            Debug.Log("PauseReplay reached");
             CsvFrameSource csv = viz != null ? viz.Source as CsvFrameSource : null;
             if (csv == null) { report = "Pause / resume works with Source Kind = CsvFile. (For the live stub, stop and restart it instead.)"; return; }
             csv.Paused = true;
@@ -1074,9 +1075,38 @@ namespace EOSAT1
         }
 
         // ------------------------------------------------------------------ on-screen controls
+public bool AreTestsVisible => !collapsed;
 
-        void OnGUI()
-        {
+void OnGUI()
+{
+          var playbackKey = Event.current;
+if (playbackKey.type == EventType.KeyUp &&
+    playbackKey.keyCode == KeyCode.P &&
+    playbackKey.modifiers == EventModifiers.None &&
+    viz != null && viz.Source is CsvFrameSource csvPlayback)
+{
+    if (csvPlayback.Paused)
+        ResumeReplay();
+    else
+        PauseReplay();
+
+    playbackKey.Use();
+} 
+Event speedKey = Event.current;
+if (speedKey.type == EventType.KeyDown &&
+    viz != null && viz.Source is CsvFrameSource csvForSpeed)
+{
+    if (speedKey.keyCode == KeyCode.UpArrow)
+    {
+        csvForSpeed.ChangePlaybackSpeed(1);
+        speedKey.Use();
+    }
+    else if (speedKey.keyCode == KeyCode.DownArrow)
+    {
+        csvForSpeed.ChangePlaybackSpeed(-1);
+        speedKey.Use();
+    }
+} 
             int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 38f), 10, 16);
             var btn = new GUIStyle(GUI.skin.button);
             btn.fontSize = fs;
@@ -1117,6 +1147,68 @@ namespace EOSAT1
                 GUILayout.EndScrollView();
             }
             GUILayout.EndArea();
+            if (viz != null && viz.Source is CsvFrameSource csvForButton)
+{
+    float right = Screen.width - 10f;
+    float y = Screen.height - 34f;
+    const float height = 24f;
+
+    string playbackLabel = csvForButton.Paused ? "Resume (P)" : "Pause (P)";
+    bool togglePause = GUI.Button(
+        new Rect(right - 120f, y, 120f, height), playbackLabel, btn);
+
+    bool restart = GUI.Button(
+        new Rect(right - 216f, y, 90f, height), "Replay (R)", btn);
+
+    string speedLabel = $"Faster (↑) {csvForButton.PlaybackSpeed:0.##}×";
+    bool faster = GUI.Button(
+        new Rect(right - 342f, y, 120f, height), speedLabel, btn);
+
+    bool slower = GUI.Button(
+        new Rect(right - 438f, y, 90f, height), "Slower (↓)", btn);
+
+  Event replayControlsKey = Event.current;
+
+if (replayControlsKey.type == EventType.KeyUp &&
+    replayControlsKey.modifiers == EventModifiers.None)
+{
+    switch (replayControlsKey.keyCode)
+    {
+        case KeyCode.R:
+            restart = true;
+            replayControlsKey.Use();
+            break;
+
+        switch (replayControlsKey.keyCode)
+{
+    case KeyCode.R:
+        restart = true;
+        replayControlsKey.Use();
+        break;
+}
+    }
+}
+
+    if (restart)
+    {
+        csvForButton.RestartPlayback();
+        viz.Unfreeze();
+    }
+
+    if (slower)
+        csvForButton.ChangePlaybackSpeed(-1);
+
+    if (faster)
+        csvForButton.ChangePlaybackSpeed(1);
+
+    if (togglePause)
+    {
+        if (csvForButton.Paused)
+            ResumeReplay();
+        else
+            PauseReplay();
+    }
+}
         }
     }
 }

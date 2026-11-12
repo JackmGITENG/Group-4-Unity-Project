@@ -79,22 +79,56 @@ namespace EOSAT1
             connected = false;
         }
 
-        void Run()
+        static readonly double[] playbackSpeeds = { 0.25, 0.5, 1.0, 2.0, 4.0 };
+volatile int speedIndex = 2;
+int restartRequested;
+
+public double PlaybackSpeed => playbackSpeeds[speedIndex];
+
+public void ChangePlaybackSpeed(int direction)
+{
+    speedIndex = Math.Max(0, Math.Min(playbackSpeeds.Length - 1,
+        speedIndex + direction));
+}
+
+public void RestartPlayback()
+{
+    Interlocked.Exchange(ref restartRequested, 1);
+    Paused = false;
+}
+
+void Run()
+{
+    int row = 0;
+
+    while (running)
+    {
+        if (Interlocked.Exchange(ref restartRequested, 0) != 0)
+            row = 0;
+
+        if (paused || jsonRows.Count == 0 || row >= jsonRows.Count)
         {
-            int delayMs = (int)Math.Max(1.0, 1000.0 / framesPerSecond);
-            do
-            {
-                foreach (string json in jsonRows)
-                {
-                    if (!running) return;
-                    while (paused && running) Thread.Sleep(20);
-                    if (!running) return;
-                    HandleLine(json);
-                    for (int waited = 0; waited < delayMs && running; waited += 20)
-                        Thread.Sleep(Math.Min(20, delayMs - waited));
-                }
-            } while (loop && running);
+            Thread.Sleep(20);
+            continue;
         }
+
+        HandleLine(jsonRows[row]);
+        row++;
+
+        if (loop && row == jsonRows.Count)
+            row = 0;
+
+        double delay = 1000.0 / (framesPerSecond * PlaybackSpeed);
+        int delayMs = (int)Math.Max(1.0, Math.Min(int.MaxValue, delay));
+
+        while (delayMs > 0 && running && Volatile.Read(ref restartRequested) == 0)
+        {
+            int sleepMs = Math.Min(20, delayMs);
+            Thread.Sleep(sleepMs);
+            delayMs -= sleepMs;
+        }
+    }
+}
 
         // ---------------------------------------------------------------
 
