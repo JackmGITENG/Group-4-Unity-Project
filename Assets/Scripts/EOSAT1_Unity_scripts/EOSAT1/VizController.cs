@@ -511,7 +511,7 @@ if (testCameraRig != null)
         string message = secondsLeft > 0
             ? $"{secondsLeft}s | Name the active view.\nSwitch views, then name the new view."
             : "Time is up.";
-
+if (showViewCheck)
         GUI.Box(new Rect(10f, testY + 30f, 280f, 48f), message);
     }
 }
