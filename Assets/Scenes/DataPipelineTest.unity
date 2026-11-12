@@ -151,6 +151,54 @@ Transform:
   - {fileID: 616602827}
   m_Father: {fileID: 679418644}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!1 &179023973
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 179023975}
+  - component: {fileID: 179023974}
+  m_Layer: 0
+  m_Name: BodyAxes
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &179023974
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 179023973}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: a74da62fc4dc52a4d9f07043e4d6e625, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.BodyAxes
+  viz: {fileID: 0}
+  halfLengthMeters: 0.5
+  widthMeters: 0.004
+  visible: 1
+--- !u!4 &179023975
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 179023973}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.37687, y: 0.71354, z: 0.79075}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &203844586
 GameObject:
   m_ObjectHideFlags: 0
@@ -368,8 +416,9 @@ MonoBehaviour:
   cameraRig: {fileID: 0}
   dataFile: {fileID: 0}
   lineWidthDeg: 0.12
-  dashFraction: 0.45
-  dashesPerStep: 2
+  dotSpacingDeg: 1.2
+  dotFraction: 0.5
+  hideBehindEarth: 1
   sunlitColor: {r: 0.85, g: 0.72, b: 0.15, a: 1}
   eclipseColor: {r: 0.25, g: 0.5, b: 0.85, a: 1}
 --- !u!4 &398101034
@@ -444,6 +493,55 @@ PrefabInstance:
     m_AddedGameObjects: []
     m_AddedComponents: []
   m_SourcePrefab: {fileID: 100100000, guid: 8fa6ebf4441da494ba57a5df7f2ec196, type: 3}
+--- !u!1 &524701669
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 524701671}
+  - component: {fileID: 524701670}
+  m_Layer: 0
+  m_Name: EarthAxes
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &524701670
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 524701669}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 18586ac4d37f09046a73a6b8aa667e94, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.EarthAxes
+  viz: {fileID: 0}
+  cameraRig: {fileID: 0}
+  reachInRadii: 1.5
+  lineWidthDeg: 0.15
+  visible: 1
+--- !u!4 &524701671
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 524701669}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0.37687, y: 0.71354, z: 0.79075}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &580183334
 GameObject:
   m_ObjectHideFlags: 0
@@ -1080,7 +1178,8 @@ MonoBehaviour:
   earthRadiusKm: 6371
   sunDisc: {fileID: 952924996}
   sunDiscSizeMultiplier: 5
-  earthAlphaInEclipse: 0.65
+  earthAlphaInEclipse: 0.9
+  earthAlphaInSunlight: 0.9
   teamName: Artemis3-GP4
 --- !u!1 &1093870085 stripped
 GameObject:
@@ -1563,6 +1662,7 @@ MonoBehaviour:
   wingsOnly: {fileID: 1416582226}
   fullyDeployed: {fileID: 904338606}
   jamMarker: {fileID: 0}
+  centreOnOrigin: 1
 --- !u!1001 &1746340709
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1741,3 +1841,5 @@ SceneRoots:
   - {fileID: 1537292004}
   - {fileID: 580183336}
   - {fileID: 398101034}
+  - {fileID: 179023975}
+  - {fileID: 524701671}

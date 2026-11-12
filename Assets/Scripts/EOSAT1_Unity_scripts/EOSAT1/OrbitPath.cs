@@ -33,6 +33,8 @@ namespace EOSAT1
         [Range(0.3f, 10f)] public float dotSpacingDeg = 1.2f;
         [Tooltip("How much of each dot spacing is drawn (0.5 = dots and gaps the same length).")]
         [Range(0.1f, 0.9f)] public float dotFraction = 0.5f;
+        [Tooltip("Do not draw the parts of the orbit that are behind the Earth as seen from the camera.")]
+        public bool hideBehindEarth = true;
         public Color sunlitColor = new Color(0.85f, 0.72f, 0.15f);    // kept below the bloom threshold
         public Color eclipseColor = new Color(0.25f, 0.50f, 0.85f);
 
@@ -49,6 +51,8 @@ namespace EOSAT1
         readonly List<int> sunT = new List<int>(), eclT = new List<int>();
         Vector3 camPos;
         float tanHalf;
+        Vector3 earthCentre;
+        float earthRadius;
 
         void Start()
         {
@@ -149,6 +153,8 @@ namespace EOSAT1
             Vector3 earthPos = viz.earth.position;     // the Earth's centre is at -position (scaled), so a point
                                                        // at ECI position p (km) sits at p * k + earthPos in the scene
             Vector3 scKm = -earthPos / Mathf.Max(k, 1e-9f);   // where the spacecraft is drawn right now (km)
+            earthCentre = earthPos;
+            earthRadius = viz.EarthScaleRadiusKm * k;
 
             // the spacecraft (scene origin) splits the path into past and future
             int split = fromFile ? FindSplit(scKm) : pts.Count - 1;
@@ -249,8 +255,48 @@ namespace EOSAT1
             }
         }
 
-        /// <summary>A flat strip from a to b that faces the camera, as wide as lineWidthDeg at each end.</summary>
+        /// <summary>True when the Earth is between the camera and point p (the point is beyond the horizon).</summary>
+        bool HiddenByEarth(Vector3 p)
+        {
+            // ray from the camera to p against the Earth sphere, in double precision (distances are ~7,000 units)
+            double dx = p.x - camPos.x, dy = p.y - camPos.y, dz = p.z - camPos.z;
+            double len = System.Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (len < 1e-6) return false;
+            dx /= len; dy /= len; dz /= len;
+            double mx = camPos.x - earthCentre.x, my = camPos.y - earthCentre.y, mz = camPos.z - earthCentre.z;
+            double b = mx * dx + my * dy + mz * dz;
+            double c = mx * mx + my * my + mz * mz - (double)earthRadius * earthRadius;
+            double disc = b * b - c;
+            if (disc < 0) return false;
+            double t = -b - System.Math.Sqrt(disc);     // where the ray first meets the Earth
+            return t > 0 && t < len - 1e-3;
+        }
+
+        /// <summary>Draws only the part of a to b that is not behind the Earth.</summary>
         void AddQuad(Vector3 a, Vector3 b, bool eclipse)
+        {
+            if (hideBehindEarth && earthRadius > 0f)
+            {
+                bool ha = HiddenByEarth(a), hb = HiddenByEarth(b);
+                if (ha && hb) return;
+                if (ha != hb)
+                {
+                    // find the horizon crossing along the segment, then keep the visible part
+                    float lo = 0f, hi = 1f;                       // lo stays on a's side, hi on b's side
+                    for (int i = 0; i < 14; i++)
+                    {
+                        float mid = (lo + hi) * 0.5f;
+                        if (HiddenByEarth(Vector3.Lerp(a, b, mid)) == ha) lo = mid; else hi = mid;
+                    }
+                    Vector3 cut = Vector3.Lerp(a, b, ha ? hi : lo);
+                    if (ha) a = cut; else b = cut;
+                }
+            }
+            DrawQuad(a, b, eclipse);
+        }
+
+        /// <summary>A flat strip from a to b that faces the camera, as wide as lineWidthDeg at each end.</summary>
+        void DrawQuad(Vector3 a, Vector3 b, bool eclipse)
         {
             Vector3 dir = b - a;
             if (dir.sqrMagnitude < 1e-12f) return;

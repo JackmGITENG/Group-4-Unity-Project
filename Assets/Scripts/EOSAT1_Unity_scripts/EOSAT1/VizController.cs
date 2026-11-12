@@ -84,6 +84,8 @@ namespace EOSAT1
         public float sunDiscSizeMultiplier = 1f;
         [Tooltip("Earth opacity in full eclipse (1 = solid, 0 = invisible). Needs EarthMat set to Surface Type: Transparent.")]
         [Range(0f, 1f)] public float earthAlphaInEclipse = 0.45f;
+        [Tooltip("Earth opacity in full sunlight (1 = solid). Below 1 the Earth is always a little see-through.")]
+        [Range(0f, 1f)] public float earthAlphaInSunlight = 0.85f;
         public string teamName = "Artemis3-GP4";
 
         IFrameSource source;
@@ -163,7 +165,7 @@ namespace EOSAT1
                 {
                     if (em.HasProperty(BaseColorId)) earthBaseColor = em.GetColor(BaseColorId);
                     else if (em.HasProperty(ColorId)) earthBaseColor = em.GetColor(ColorId);
-                    if (earthAlphaInEclipse < 1f && em.HasProperty("_Surface") && em.GetFloat("_Surface") < 0.5f)
+                    if ((earthAlphaInEclipse < 1f || earthAlphaInSunlight < 1f) && em.HasProperty("_Surface") && em.GetFloat("_Surface") < 0.5f)
                         Debug.LogWarning("VizController: the Earth material is Opaque, so it cannot fade in eclipse. " +
                                          "Select EarthMat and set Surface Type to Transparent.");
                 }
@@ -340,7 +342,7 @@ namespace EOSAT1
             {
                 float sunlit = latest.InEclipse ? 0f : latest.SunFraction;
                 Color c = earthBaseColor;
-                c.a = earthBaseColor.a * Mathf.Lerp(earthAlphaInEclipse, 1f, sunlit);
+                c.a = earthBaseColor.a * Mathf.Lerp(earthAlphaInEclipse, earthAlphaInSunlight, sunlit);
                 earthRenderer.GetPropertyBlock(earthBlock);
                 earthBlock.SetColor(BaseColorId, c);
                 earthBlock.SetColor(ColorId, c);
