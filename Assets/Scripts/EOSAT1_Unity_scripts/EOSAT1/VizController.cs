@@ -420,6 +420,110 @@ private static readonly string[] testViewNames =
     "Towards the Sun"
 };
     [SerializeField] private LpTestRunner lpTestRunner;
+    private bool showMission;
+private bool missionInFrench;
+private bool showTechnicalSheet;
+private Vector2 missionScroll;
+
+private void DrawMissionMenu(GUIStyle buttonStyle)
+{
+    const float buttonWidth = 110f;
+    float buttonX = Screen.width - Mathf.Min(600f, Screen.width * 0.5f) - 10f - 8f - buttonWidth;
+    if (GUI.Button(new Rect(buttonX, 10f, buttonWidth, 28f), "Mission", buttonStyle))
+        showMission = !showMission;
+
+    if (!showMission)
+        return;
+
+    float width = Mathf.Min(520f, Screen.width - 20f);
+    float height = Mathf.Min(320f, Screen.height - 58f);
+    Rect panel = new Rect((Screen.width - width) / 2f, 46f, width, height);
+
+    GUILayout.BeginArea(panel, GUI.skin.box);
+
+    GUILayout.BeginHorizontal();
+    GUILayout.Label(missionInFrench ? "Langue" : "Language");
+    GUILayout.FlexibleSpace();
+
+    if (GUILayout.Button("FR", GUILayout.Width(44f)))
+        missionInFrench = true;
+
+    if (GUILayout.Button("EN", GUILayout.Width(44f)))
+        missionInFrench = false;
+
+    if (GUILayout.Button(missionInFrench ? "Fermer" : "Close", GUILayout.Width(68f)))
+        showMission = false;
+
+    GUILayout.EndHorizontal();
+    GUILayout.Space(8f);
+
+    if (GUILayout.Button(missionInFrench ? "Présentation" : "Mission briefing"))
+        showTechnicalSheet = false;
+
+    if (GUILayout.Button(missionInFrench ? "Fiche technique" : "Technical sheet"))
+        showTechnicalSheet = true;
+
+    GUILayout.Space(10f);
+
+    var textStyle = new GUIStyle(GUI.skin.label);
+    textStyle.wordWrap = true;
+    textStyle.fontSize = Mathf.Max(12, buttonStyle.fontSize - 1);
+
+    missionScroll = GUILayout.BeginScrollView(missionScroll);
+    GUILayout.Label(
+        showTechnicalSheet ? GetTechnicalSheet() : GetMissionBriefing(),
+        textStyle);
+    GUILayout.EndScrollView();
+
+    GUILayout.EndArea();
+}
+
+private string GetMissionBriefing()
+{
+    if (missionInFrench)
+    {
+        return "Mission EOSAT-1\n\n"
+            + "Ton objectif est de comprendre comment le satellite s’oriente pendant son orbite. "
+            + "Change de vue pour repérer la Terre et le Soleil autour du satellite, "
+            + "puis observe ce qui change lorsqu’il passe dans l’ombre de la Terre.\n\n"
+            + "Utilise Pause pour examiner un moment précis, puis Replay pour reprendre "
+            + "l’observation depuis le début.";
+    }
+
+    return "EOSAT-1 Mission\n\n"
+        + "Your objective is to understand how the spacecraft is oriented as it orbits Earth. "
+        + "Switch views to locate Earth and the Sun relative to the spacecraft, "
+        + "then observe what changes as it enters Earth's shadow.\n\n"
+        + "Use Pause to examine a specific moment, then Replay to start your observation again.";
+}
+
+private string GetTechnicalSheet()
+{
+    if (missionInFrench)
+    {
+        return "EOSAT-1 · Fiche technique\n\n"
+            + "Source — Télémétrie enregistrée (CSV)\n"
+            + "Caméra — 5 points de vue\n"
+            + "Vitesse de lecture — 0,25× à 4×\n\n"
+            + "Commandes\n"
+            + "Vues 1 à 5 — Changer de point de vue.\n"
+            + "Pause / Reprendre (P) — Mettre en pause ou reprendre au même moment.\n"
+            + "Replay (R) — Relancer la lecture depuis le début.\n"
+            + "Slower (↓) — Passer à la vitesse inférieure.\n"
+            + "Faster (↑) — Passer à la vitesse supérieure.";
+    }
+
+    return "EOSAT-1 · Technical sheet\n\n"
+        + "Source — Recorded telemetry (CSV)\n"
+        + "Camera — 5 viewpoints\n"
+        + "Playback speed — 0.25× to 4×\n\n"
+        + "Controls\n"
+        + "Views 1–5 — Switch camera views.\n"
+        + "Pause / Resume (P) — Pause or pick up where you left off.\n"
+        + "Replay (R) — Restart playback from the beginning.\n"
+        + "Slower (↓) — Step down one playback speed.\n"
+        + "Faster (↑) — Step up one playback speed.";
+}
         void OnGUI()
         {
             if (source == null) return;
@@ -473,6 +577,9 @@ private static readonly string[] testViewNames =
             if (GUI.Button(new Rect(10f, 10f, Mathf.Max(120f, fs * 14f), btnH), label, btn))
                 showInfo = !showInfo;
             GUI.backgroundColor = savedBg;
+            GUI.backgroundColor = savedBg;
+DrawMissionMenu(btn);
+if (gameObject.scene.name == "V1_Rose_Tests" && !showInfo)
 if (gameObject.scene.name == "V1_Rose_Tests" && !showInfo)
 {
     float testY = 10f + btnH + 6f;
