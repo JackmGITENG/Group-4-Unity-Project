@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -81,7 +82,7 @@ namespace EOSAT1
 
         static readonly double[] playbackSpeeds = { 0.25, 0.5, 1.0, 2.0, 4.0 };
 volatile int speedIndex = 2;
-int restartRequested;
+readonly ConcurrentQueue<int> playbackCommands = new ConcurrentQueue<int>();
 
 public double PlaybackSpeed => playbackSpeeds[speedIndex];
 
@@ -93,35 +94,69 @@ public void ChangePlaybackSpeed(int direction)
 
 public void RestartPlayback()
 {
-    Interlocked.Exchange(ref restartRequested, 1);
+    playbackCommands.Enqueue(0);
     Paused = false;
+}
+
+public void SkipPlayback(int direction)
+{
+    if (direction != 0)
+        playbackCommands.Enqueue(Math.Sign(direction));
 }
 
 void Run()
 {
-    int row = 0;
+    int nextRow = 0;
+    int lastShownRow = -1;
 
     while (running)
     {
-        if (Interlocked.Exchange(ref restartRequested, 0) != 0)
-            row = 0;
-
-        if (paused || jsonRows.Count == 0 || row >= jsonRows.Count)
+        if (jsonRows.Count == 0)
         {
             Thread.Sleep(20);
             continue;
         }
 
-        HandleLine(jsonRows[row]);
-        row++;
+        int rowToShow;
+        if (playbackCommands.TryDequeue(out int command))
+        {
+            if (command == 0)
+            {
+                rowToShow = 0;
+            }
+            else
+            {
+                int targetRow = Math.Max(0,
+                    Math.Min(jsonRows.Count - 1, lastShownRow + command));
 
-        if (loop && row == jsonRows.Count)
-            row = 0;
+                if (targetRow == lastShownRow)
+                    continue;
+
+                rowToShow = targetRow;
+            }
+        }
+        else
+        {
+            if (paused || nextRow >= jsonRows.Count)
+            {
+                Thread.Sleep(20);
+                continue;
+            }
+
+            rowToShow = nextRow;
+        }
+
+        HandleLine(jsonRows[rowToShow]);
+        lastShownRow = rowToShow;
+        nextRow = rowToShow + 1;
+
+        if (loop && nextRow == jsonRows.Count)
+            nextRow = 0;
 
         double delay = 1000.0 / (framesPerSecond * PlaybackSpeed);
         int delayMs = (int)Math.Max(1.0, Math.Min(int.MaxValue, delay));
 
-        while (delayMs > 0 && running && Volatile.Read(ref restartRequested) == 0)
+        while (delayMs > 0 && running && playbackCommands.IsEmpty)
         {
             int sleepMs = Math.Min(20, delayMs);
             Thread.Sleep(sleepMs);

@@ -509,6 +509,8 @@ private string GetTechnicalSheet()
             + "Vues 1 à 5 — Changer de point de vue.\n"
             + "Pause / Reprendre (P) — Mettre en pause ou reprendre au même moment.\n"
             + "Replay (R) — Relancer la lecture depuis le début.\n"
+            + "Previous (←) — Aller au point enregistré précédent.\n"
++ "Next (→) — Aller au point enregistré suivant.\n"
             + "Slower (↓) — Passer à la vitesse inférieure.\n"
             + "Faster (↑) — Passer à la vitesse supérieure.";
     }
@@ -521,6 +523,8 @@ private string GetTechnicalSheet()
         + "Views 1–5 — Switch camera views.\n"
         + "Pause / Resume (P) — Pause or pick up where you left off.\n"
         + "Replay (R) — Restart playback from the beginning.\n"
+        + "Previous (←) — Go to the previous recorded point.\n"
++ "Next (→) — Go to the next recorded point.\n"
         + "Slower (↓) — Step down one playback speed.\n"
         + "Faster (↑) — Step up one playback speed.";
 }
@@ -540,10 +544,18 @@ private string GetTechnicalSheet()
             bool notOk = health.Level != HealthLevel.Ok;
             bool jammed = Shown.Antenna == "Jammed";
 
-            // 1. translucent red tint: warns without hiding the spacecraft
-            if (alarm)
-                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), warnTexture);
+           // 1. Soft amber tint
+if (alarm)
+{
+    Color previousColor = GUI.color;
+    GUI.color = new Color(1f, 0.72f, 0.32f, 0.12f);
 
+    GUI.DrawTexture(
+        new Rect(0f, 0f, Screen.width, Screen.height),
+        Texture2D.whiteTexture);
+
+    GUI.color = previousColor;
+} 
             // 2. text banners (always visible, even with the Info panel closed)
             var banner = new GUIStyle(GUI.skin.label);
             banner.fontSize = fs;
@@ -554,7 +566,7 @@ private string GetTechnicalSheet()
             float bw = Mathf.Min(Screen.width * 0.6f, 760f);
             float bh = fs * 2.6f;
             float bx = (Screen.width - bw) * 0.5f;
-            float by = 10f;
+            float by = 10f + fs * 2f + 6f + 24f + 8f;
             if (notOk)
             {
                 GUI.DrawTexture(new Rect(bx, by, bw, bh), panelTexture);

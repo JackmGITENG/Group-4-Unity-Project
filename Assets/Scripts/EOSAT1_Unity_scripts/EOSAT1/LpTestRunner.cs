@@ -1082,7 +1082,6 @@ void OnGUI()
           var playbackKey = Event.current;
 if (playbackKey.type == EventType.KeyUp &&
     playbackKey.keyCode == KeyCode.P &&
-    playbackKey.modifiers == EventModifiers.None &&
     viz != null && viz.Source is CsvFrameSource csvPlayback)
 {
     if (csvPlayback.Paused)
@@ -1159,7 +1158,29 @@ if (speedKey.type == EventType.KeyDown &&
 
     bool restart = GUI.Button(
         new Rect(right - 216f, y, 90f, height), "Replay (R)", btn);
+float skipY = y - height - 6f;
+Event skipKey = Event.current;
 
+bool previousPressed = skipKey.type == EventType.KeyUp &&
+    skipKey.keyCode == KeyCode.LeftArrow;
+bool nextPressed = skipKey.type == EventType.KeyUp &&
+    skipKey.keyCode == KeyCode.RightArrow;
+
+if (previousPressed || nextPressed)
+    skipKey.Use();
+
+
+    bool previousClicked = GUI.Button(
+    new Rect(right - 246f, skipY, 120f, height), "Previous (←)", btn);
+
+bool nextClicked = GUI.Button(
+    new Rect(right - 120f, skipY, 120f, height), "Next (→)", btn);
+
+if (previousPressed || nextPressed || previousClicked || nextClicked)
+{
+    viz.Unfreeze();
+    csvForButton.SkipPlayback(previousPressed || previousClicked ? -1 : 1);
+}
     string speedLabel = $"Faster (↑) {csvForButton.PlaybackSpeed:0.##}×";
     bool faster = GUI.Button(
         new Rect(right - 342f, y, 120f, height), speedLabel, btn);
@@ -1179,13 +1200,7 @@ if (replayControlsKey.type == EventType.KeyUp &&
             replayControlsKey.Use();
             break;
 
-        switch (replayControlsKey.keyCode)
-{
-    case KeyCode.R:
-        restart = true;
-        replayControlsKey.Use();
-        break;
-}
+     
     }
 }
 
