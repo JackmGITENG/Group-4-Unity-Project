@@ -24,6 +24,8 @@ namespace EOSAT1
 
         void Start()
         {
+            if (!AppInfo.DebugFeatures) return;   // developer build only
+
             // ---- Parser tests -------------------------------------------
             StateFrame f;
             string err;

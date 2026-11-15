@@ -1093,6 +1093,7 @@ namespace EOSAT1
 
         void OnGUI()
         {
+            if (!AppInfo.DebugFeatures) return;   // developer build only
             if (viz != null && viz.hideInterfaceFor2D)
                 return;
 

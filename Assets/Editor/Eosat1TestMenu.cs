@@ -26,6 +26,20 @@ namespace EOSAT1.EditorTools
             Debug.Log("EOSAT1 LP REPORT\n" + r.Report);
         }
 
+        [MenuItem("EOSAT1/Tests/Performance run - 1 minute")]
+        static void Perf1() { StartPerf(60f); }
+
+        [MenuItem("EOSAT1/Tests/Performance run - 10 minutes (DC26)")]
+        static void Perf10() { StartPerf(600f); }
+
+        static void StartPerf(float seconds)
+        {
+            if (!EditorApplication.isPlaying) { Debug.LogWarning("EOSAT1 tests: enter Play mode first."); return; }
+            PerfRecorder p = Object.FindAnyObjectByType<PerfRecorder>();
+            if (p == null) { Debug.LogWarning("EOSAT1 tests: no PerfRecorder in the open scene."); return; }
+            p.StartRun(seconds);
+        }
+
         [MenuItem("EOSAT1/Tests/Test 8 - cut the feed")]
         static void CutFeed() { LpTestRunner r = Runner(); if (r != null) r.PauseReplay(); }
 

@@ -36,10 +36,15 @@ namespace EOSAT1
 
         public int CurrentIndex { get; private set; }
 
+        public const float MinDistance = 0.8f, MaxDistance = 6f;
+        /// <summary>Index of the spacecraft-fixed view and of the free view.</summary>
+        public const int BodyFixedView = 2, FreeView = 3;
+
         const float DefaultYaw = 35f;
         const float DefaultPitch = 20f;
-        float yaw = DefaultYaw;
+        float yaw = DefaultYaw;       // free view: where the viewer is on the sphere around the spacecraft
         float pitch = DefaultPitch;
+        float bodyYaw, bodyPitch;     // spacecraft-fixed view: the same, in the spacecraft's own axes
 
         Renderer earthRenderer;
         bool inited;
@@ -66,17 +71,55 @@ namespace EOSAT1
         {
             yaw = DefaultYaw;
             pitch = DefaultPitch;
+            orbitVersion++;
         }
 
-        /// <summary>Call once per rendered frame with the interpolated pose (Unity axes).</summary>
-        public void Apply(ScenePose p)
+        /// <summary>Closer to (negative) or further from (positive) the spacecraft, within MinDistance..MaxDistance.</summary>
+        public void ChangeDistance(float deltaMeters)
         {
-            EnsureInit();
-            if (cam == null) return;
+            distance = Mathf.Clamp(distance + deltaMeters, MinDistance, MaxDistance);
+        }
 
+        /// <summary>
+        /// Moves the viewer round the spacecraft by the given angles. In the spacecraft-fixed view the move is in
+        /// the spacecraft's own axes (the viewer stays fixed to the spacecraft). From any other view it continues,
+        /// from where the viewer is now, as the free view.
+        /// </summary>
+        public void OrbitBy(float yawDeg, float pitchDeg)
+        {
+            orbitVersion++;
+            if (CurrentIndex == BodyFixedView)
+            {
+                bodyYaw += yawDeg;
+                bodyPitch = Mathf.Clamp(bodyPitch + pitchDeg, -85f, 85f);
+                return;
+            }
+            if (CurrentIndex != FreeView)
+            {
+                // carry on from the present viewpoint
+                Vector3 from = lastViewPos.sqrMagnitude > 1e-6f ? lastViewPos.normalized : Vector3.back;
+                pitch = Mathf.Asin(Mathf.Clamp(from.y, -1f, 1f)) * Mathf.Rad2Deg;
+                yaw = Mathf.Atan2(-from.x, -from.z) * Mathf.Rad2Deg;
+                CurrentIndex = FreeView;
+            }
+            yaw += yawDeg;
+            pitch = Mathf.Clamp(pitch + pitchDeg, -85f, 85f);
+        }
+
+        Vector3 lastViewPos;
+        int orbitVersion;          // counts the user's own moves round the spacecraft
+        int snapOrbitVersion;
+
+        /// <summary>
+        /// Where the viewer is for the current view, relative to the spacecraft (at the origin), and which way is up.
+        /// The viewer always looks at the spacecraft. For the spacecraft-fixed view the answer is also given in
+        /// the spacecraft's own axes.
+        /// </summary>
+        void ComputeView(ScenePose p, out Vector3 pos, out Vector3 up, out Vector3 bodyPos, out Vector3 bodyUp)
+        {
             Vector3 down = (-p.PosKm).normalized;     // towards the Earth's centre
-            Vector3 pos;
-            Vector3 up;
+            bodyPos = Vector3.zero;
+            bodyUp = Vector3.up;
 
             switch (CurrentIndex)
             {
@@ -94,10 +137,13 @@ namespace EOSAT1
                     up = SafeUp(-pos);
                     break;
                 }
-                case 2:   // spacecraft-fixed: zenith side, looking along the camera direction (+Y local)
+                case BodyFixedView:   // spacecraft-fixed: zenith side, looking along the camera direction (+Y local)
                 {
-                    pos = p.Rot * (new Vector3(0.35f, -1f, 0.35f).normalized * distance);
-                    up = p.Rot * Vector3.right;
+                    Quaternion round = Quaternion.Euler(bodyPitch, bodyYaw, 0f);
+                    bodyPos = round * (new Vector3(0.35f, -1f, 0.35f).normalized * distance);
+                    bodyUp = round * Vector3.right;
+                    pos = p.Rot * bodyPos;
+                    up = p.Rot * bodyUp;
                     break;
                 }
                 case 4:   // towards the Sun: spacecraft in the middle, Sun about 17 deg off-centre so the body does not hide it
@@ -115,17 +161,150 @@ namespace EOSAT1
                     break;
                 }
             }
+            lastViewPos = pos;
+        }
 
-            cam.transform.position = pos;
-            cam.transform.LookAt(Vector3.zero, up);
+        /// <summary>Call once per rendered frame with the interpolated pose (Unity axes).</summary>
+        public void Apply(ScenePose p)
+        {
+            EnsureInit();
+            if (cam == null) return;
+
+            Vector3 pos, up, bodyPos, bodyUp;
+            ComputeView(p, out pos, out up, out bodyPos, out bodyUp);
+
+            if (XrSession.HeadsetLike && XrSession.Instance.Rig != null)
+            {
+                ApplyHeadset(p, pos, up, bodyPos, bodyUp);
+            }
+            else
+            {
+                cam.transform.position = pos;
+                cam.transform.LookAt(Vector3.zero, up);
+            }
 
             // never let the Earth hide the spacecraft: cut it away when the camera is inside it
             if (earth != null && earthRenderer != null)
             {
                 float radius = earth.lossyScale.x * 0.5f;
-                bool inside = (pos - earth.position).magnitude < radius;
+                bool inside = (cam.transform.position - earth.position).magnitude < radius;
                 earthRenderer.enabled = !inside;
             }
+        }
+
+        // ------------------------------------------------------------------ headset placement
+        //
+        // In a headset the camera belongs to the user's head, so a view is chosen by placing the RIG (the
+        // user's floor), never by turning the camera. Comfort rules:
+        //   - the rig is only ever re-placed in one jump, seen through a short blink, never swept or turned;
+        //   - in the world-fixed views (1, 2, 4, 5) the rig then stays still. When the Earth or the Sun has
+        //     drifted more than ResnapAngleDeg from where the view wants it, the rig is re-placed (blink);
+        //   - only the spacecraft-fixed view (3) carries the rig round with the spacecraft, because that is
+        //     what that view is. It is the user's own choice, and VrComfort screens the surroundings when
+        //     the spacecraft turns fast.
+        // Each jump lines the view up with where the user is facing at that moment and puts the spacecraft
+        // straight ahead at eye height, 'distance' metres away.
+
+        public const float ResnapAngleDeg = 20f;
+
+        int snapView = -1;
+        Vector3 snapForward;       // world axes (body axes in the spacecraft-fixed view)
+        float snapDistance;
+        Vector3 rigBodyPos;        // spacecraft-fixed view: rig pose in the spacecraft's axes
+        Quaternion rigBodyRot = Quaternion.identity;
+        bool snapPending;
+        bool recentreRequested;
+        float settleUntil = -1f;
+
+        /// <summary>Number of rig jumps so far (for tests).</summary>
+        public int HeadsetSnapCount { get; private set; }
+
+        /// <summary>Re-place the rig for the current view, lined up with where the user is facing now.</summary>
+        public void Recentre() { recentreRequested = true; }
+
+        void ApplyHeadset(ScenePose p, Vector3 pos, Vector3 up, Vector3 bodyPos, Vector3 bodyUp)
+        {
+            XrSession xr = XrSession.Instance;
+            Transform rig = xr.Rig;
+            bool body = CurrentIndex == BodyFixedView;
+
+            // the view's forward (towards the spacecraft) and up, in the frame the rig is held in
+            Vector3 f = body ? (-bodyPos).normalized : (-pos).normalized;
+            Vector3 u = body ? bodyUp : up;
+
+            // Just after start-up the headset may not be tracked yet: keep lining up for a moment, without blinking.
+            if (settleUntil < 0f) settleUntil = Time.unscaledTime + 1.0f;
+            bool settling = Time.unscaledTime < settleUntil;
+
+            bool viewChanged = snapView != CurrentIndex;
+            float off = viewChanged ? 180f : Vector3.Angle(f, snapForward);
+            bool userMoved = orbitVersion != snapOrbitVersion;   // the user asked to move round the spacecraft
+            bool drifted = !body && CurrentIndex != FreeView && off > ResnapAngleDeg;
+
+            if (snapView < 0 || settling)
+            {
+                Snap(p, f, u, body);
+            }
+            else if ((viewChanged || userMoved || drifted || recentreRequested) && !snapPending)
+            {
+                snapPending = true;
+                recentreRequested = false;
+                xr.Blink(() =>
+                {
+                    // recompute at the dark moment, for the view selected by then
+                    Vector3 pos2, up2, bPos2, bUp2;
+                    ScenePose now = lastPose;
+                    ComputeView(now, out pos2, out up2, out bPos2, out bUp2);
+                    bool body2 = CurrentIndex == BodyFixedView;
+                    Snap(now, body2 ? (-bPos2).normalized : (-pos2).normalized, body2 ? bUp2 : up2, body2);
+                    snapPending = false;
+                });
+            }
+            else if (!snapPending && Mathf.Abs(distance - snapDistance) > 1e-4f)
+            {
+                // closer / further: slide straight along the line of sight, no turning
+                Vector3 slide = -snapForward * (distance - snapDistance);
+                if (snapBody) rigBodyPos += slide; else rig.position += slide;
+                snapDistance = distance;
+            }
+
+            lastPose = p;
+            if (snapBody) rig.SetPositionAndRotation(p.Rot * rigBodyPos, p.Rot * rigBodyRot);
+        }
+
+        ScenePose lastPose;
+        bool snapBody;
+
+        void Snap(ScenePose p, Vector3 forward, Vector3 upHint, bool body)
+        {
+            XrSession xr = XrSession.Instance;
+            Transform rig = xr.Rig, head = xr.Head;
+
+            Vector3 u = Vector3.ProjectOnPlane(upHint, forward);
+            if (u.sqrMagnitude < 1e-6f) u = Perp(forward);
+            Quaternion level = Quaternion.LookRotation(forward, u.normalized);
+
+            // line the view up with where the user is facing (yaw only; their head tilt stays their own)
+            Quaternion rot = level * Quaternion.Euler(0f, -head.localEulerAngles.y, 0f);
+            Vector3 position = -forward * distance - rot * head.localPosition;
+
+            if (body)
+            {
+                rigBodyRot = rot;
+                rigBodyPos = position;
+                rig.SetPositionAndRotation(p.Rot * rigBodyPos, p.Rot * rigBodyRot);
+            }
+            else
+            {
+                rig.SetPositionAndRotation(position, rot);
+            }
+
+            snapBody = body;
+            snapView = CurrentIndex;
+            snapForward = forward;
+            snapDistance = distance;
+            snapOrbitVersion = orbitVersion;
+            HeadsetSnapCount++;
         }
 
         static Vector3 Perp(Vector3 v)
@@ -169,10 +348,11 @@ namespace EOSAT1
                 {
                     yaw += e.delta.x * 0.4f;
                     pitch = Mathf.Clamp(pitch + e.delta.y * 0.4f, -85f, 85f);
+                    orbitVersion++;
                 }
                 else if (CurrentIndex == 3 && e.type == EventType.ScrollWheel)
                 {
-                    distance = Mathf.Clamp(distance + e.delta.y * 0.1f, 0.8f, 6f);
+                    ChangeDistance(e.delta.y * 0.1f);
                 }
             }
 

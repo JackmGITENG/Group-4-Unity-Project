@@ -96,6 +96,75 @@ namespace EOSAT1.EditorTools
                 : "EOSAT1 setup done:\n  " + string.Join("\n  ", done));
         }
 
+        const string MaterialFolder = "Assets/Materials";
+
+        /// <summary>A URP Unlit material asset (created once). Scripts use these instead of Shader.Find, which
+        /// returns nothing in a build when no asset uses the shader.</summary>
+        static Material EnsureUnlitMaterial(string path, Color color, bool transparent, List<string> done)
+        {
+            Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (m != null) return m;
+
+            if (!AssetDatabase.IsValidFolder(MaterialFolder)) AssetDatabase.CreateFolder("Assets", "Materials");
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null) { Debug.LogError("EOSAT1 setup: URP Unlit shader not found."); return null; }
+            m = new Material(shader);
+            m.SetColor("_BaseColor", color);
+            if (transparent)
+            {
+                m.SetFloat("_Surface", 1f);                                             // Transparent
+                m.SetFloat("_Blend", 0f);                                               // Alpha
+                m.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                m.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_SrcBlendAlpha", (float)UnityEngine.Rendering.BlendMode.One);
+                m.SetFloat("_DstBlendAlpha", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                m.SetFloat("_ZWrite", 0f);
+                m.SetOverrideTag("RenderType", "Transparent");
+                m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                m.SetShaderPassEnabled("DepthOnly", false);
+                m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent + 500;   // drawn over everything else
+            }
+            AssetDatabase.CreateAsset(m, path);
+            done.Add("created " + path);
+            return m;
+        }
+
+        // ------------------------------------------------------------------ packages
+
+        /// <summary>The Unity packages the VR build needs (both free, from the Unity registry). No version is
+        /// given, so Unity picks the release it recommends for this Editor; the exact versions it chose are
+        /// then written to Packages/manifest.json and packages-lock.json (and go in the BOM).</summary>
+        static readonly string[] XrPackages = { "com.unity.xr.management", "com.unity.xr.openxr" };
+
+        static UnityEditor.PackageManager.Requests.AddAndRemoveRequest packageRequest;
+
+        [MenuItem("EOSAT1/Project/Install XR packages (XR Plug-in Management + OpenXR)")]
+        public static void InstallXrPackages()
+        {
+            if (packageRequest != null) { Debug.Log("EOSAT1 setup: package install already running."); return; }
+            Debug.Log("EOSAT1 setup: asking the Package Manager for " + string.Join(", ", XrPackages) + " ...");
+            packageRequest = UnityEditor.PackageManager.Client.AddAndRemove(XrPackages, null);
+            EditorApplication.update += WatchPackageRequest;
+        }
+
+        static void WatchPackageRequest()
+        {
+            if (packageRequest == null || !packageRequest.IsCompleted) return;
+            EditorApplication.update -= WatchPackageRequest;
+            if (packageRequest.Status == UnityEditor.PackageManager.StatusCode.Success)
+            {
+                var lines = new List<string>();
+                foreach (var info in packageRequest.Result)
+                    if (info.name.StartsWith("com.unity.xr")) lines.Add(info.name + " " + info.version);
+                Debug.Log("EOSAT1 setup: XR packages installed:\n  " + string.Join("\n  ", lines));
+            }
+            else
+            {
+                Debug.LogError("EOSAT1 setup: package install failed: " + (packageRequest.Error != null ? packageRequest.Error.message : "unknown error"));
+            }
+            packageRequest = null;
+        }
+
         /// <summary>Adds the components the scripts expect to find in the main scene, and saves it if anything changed.</summary>
         static void WireMainScene(Scene scene, List<string> done)
         {
@@ -115,6 +184,30 @@ namespace EOSAT1.EditorTools
             {
                 playback.viz = viz;
                 EditorUtility.SetDirty(playback);
+                changed = true;
+            }
+
+            // shared materials (assets, so their shaders are always included in a build)
+            Material unlit = EnsureUnlitMaterial(MaterialFolder + "/EOSAT1_Unlit.mat", Color.white, false, done);
+            Material fade = EnsureUnlitMaterial(MaterialFolder + "/EOSAT1_Fade.mat", new Color(0f, 0f, 0f, 0f), true, done);
+
+            // headset start-up + rig, and the frame-rate recorder, on one "XR" object
+            XrSession xr = Object.FindAnyObjectByType<XrSession>();
+            if (xr == null)
+            {
+                var go = new GameObject("XR");
+                Undo.RegisterCreatedObjectUndo(go, "EOSAT1 setup");
+                xr = go.AddComponent<XrSession>();
+                done.Add("added 'XR' object with XrSession");
+                changed = true;
+            }
+            if (xr.headCamera == null && Camera.main != null) { xr.headCamera = Camera.main; EditorUtility.SetDirty(xr); changed = true; }
+            if (xr.lineMaterial != unlit) { xr.lineMaterial = unlit; EditorUtility.SetDirty(xr); changed = true; }
+            if (xr.fadeMaterial != fade) { xr.fadeMaterial = fade; EditorUtility.SetDirty(xr); changed = true; }
+            if (Object.FindAnyObjectByType<PerfRecorder>() == null)
+            {
+                xr.gameObject.AddComponent<PerfRecorder>();
+                done.Add("added PerfRecorder to 'XR'");
                 changed = true;
             }
 
