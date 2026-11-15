@@ -140,6 +140,11 @@ namespace EOSAT1
 
         void OnGUI()
         {
+            VizController viz = FindFirstObjectByType<VizController>();
+
+            if (viz != null && viz.hideInterfaceFor2D)
+              return;
+              
             Event e = Event.current;
             if (e != null)
             {

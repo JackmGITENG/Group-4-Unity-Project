@@ -100,6 +100,7 @@ namespace EOSAT1
         float nadirErrorDeg;
         bool havePose;
         bool showInfo;
+        public bool hideInterfaceFor2D = false;
         bool hasRunner;
         EarthMesh earthMesh;
         Renderer earthRenderer;
@@ -530,7 +531,7 @@ private string GetTechnicalSheet()
 }
         void OnGUI()
         {
-            if (source == null) return;
+            if (source == null || hideInterfaceFor2D) return;
 
             Event e = Event.current;
             if (e != null && e.type == EventType.KeyDown && e.keyCode == KeyCode.I)

@@ -1106,6 +1106,9 @@ if (speedKey.type == EventType.KeyDown &&
         speedKey.Use();
     }
 } 
+            if (viz != null && viz.hideInterfaceFor2D)
+                return;
+                
             int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 38f), 10, 16);
             var btn = new GUIStyle(GUI.skin.button);
             btn.fontSize = fs;
