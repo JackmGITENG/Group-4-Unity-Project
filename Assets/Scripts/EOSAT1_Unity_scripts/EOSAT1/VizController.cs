@@ -101,7 +101,6 @@ namespace EOSAT1
         bool havePose;
         bool showInfo;
         public bool hideInterfaceFor2D = false;
-        bool hasRunner;
         EarthMesh earthMesh;
         Renderer earthRenderer;
         MaterialPropertyBlock earthBlock;
@@ -146,7 +145,6 @@ namespace EOSAT1
 
             eventLogPath = Path.Combine(Application.persistentDataPath, "lp_health_events.txt");
             try { File.WriteAllText(eventLogPath, ""); } catch { }   // each Play starts a clean event log
-            hasRunner = FindAnyObjectByType<LpTestRunner>() != null;   // leave room for its buttons on the right
 
             if (earth != null)
             {
@@ -409,126 +407,139 @@ namespace EOSAT1
             try { File.AppendAllText(eventLogPath, line + "\n"); } catch { }
         }
 
-        private float cameraTestEndsAt;
-        private CameraRig testCameraRig;
+        // ------------------------------------------------------------------ desktop overlay (IMGUI debug layer)
 
-private static readonly string[] testViewNames =
-{
-    "Earth behind",
-    "Opposite (zenith)",
-    "Spacecraft-fixed",
-    "Free orbit (drag)",
-    "Towards the Sun"
-};
-    [SerializeField] private LpTestRunner lpTestRunner;
-    private bool showMission;
-private bool missionInFrench;
-private bool showTechnicalSheet;
-private Vector2 missionScroll;
+        static readonly string[] ViewLabels =
+        {
+            "Earth behind",
+            "Opposite (zenith)",
+            "Spacecraft-fixed",
+            "Free orbit (drag)",
+            "Towards the Sun"
+        };
 
-private void DrawMissionMenu(GUIStyle buttonStyle)
-{
-    const float buttonWidth = 110f;
-    float buttonX = Screen.width - Mathf.Min(600f, Screen.width * 0.5f) - 10f - 8f - buttonWidth;
-    if (GUI.Button(new Rect(buttonX, 10f, buttonWidth, 28f), "Mission", buttonStyle))
-        showMission = !showMission;
+        /// <summary>Width of an optional debug panel docked on the right (the LP test runner sets this while it
+        /// draws). The overlay keeps its own buttons and banners clear of it. 0 = no panel.</summary>
+        [System.NonSerialized] public float DebugPanelWidth;
+        /// <summary>True while that panel is open over the full height of the screen.</summary>
+        [System.NonSerialized] public bool DebugPanelExpanded;
 
-    if (!showMission)
-        return;
+        /// <summary>True while the Info readout is open.</summary>
+        public bool InfoOpen { get { return showInfo; } }
 
-    float width = Mathf.Min(520f, Screen.width - 20f);
-    float height = Mathf.Min(320f, Screen.height - 58f);
-    Rect panel = new Rect((Screen.width - width) / 2f, 46f, width, height);
+        /// <summary>Font size of the overlay for the current window height.</summary>
+        public static int OverlayFontSize { get { return Mathf.Clamp(Mathf.RoundToInt(Screen.height / 30f), 11, 18); } }
+        /// <summary>Y of the row under the Info button (the "Current View" row).</summary>
+        public static float OverlaySecondRowY { get { return 10f + OverlayFontSize * 2f + 6f; } }
+        public const float CurrentViewBoxWidth = 240f;
 
-    GUILayout.BeginArea(panel, GUI.skin.box);
+        bool showMission;
+        bool missionInFrench;
+        bool showTechnicalSheet;
+        Vector2 missionScroll;
 
-    GUILayout.BeginHorizontal();
-    GUILayout.Label(missionInFrench ? "Langue" : "Language");
-    GUILayout.FlexibleSpace();
+        void DrawMissionMenu(GUIStyle buttonStyle)
+        {
+            const float buttonWidth = 110f;
+            float buttonX = Screen.width - DebugPanelWidth - 10f - 8f - buttonWidth;
+            if (GUI.Button(new Rect(buttonX, 10f, buttonWidth, 28f), "Mission", buttonStyle))
+                showMission = !showMission;
 
-    if (GUILayout.Button("FR", GUILayout.Width(44f)))
-        missionInFrench = true;
+            if (!showMission)
+                return;
 
-    if (GUILayout.Button("EN", GUILayout.Width(44f)))
-        missionInFrench = false;
+            float width = Mathf.Min(520f, Screen.width - 20f);
+            float height = Mathf.Min(320f, Screen.height - 58f);
+            Rect panel = new Rect((Screen.width - width) / 2f, 46f, width, height);
 
-    if (GUILayout.Button(missionInFrench ? "Fermer" : "Close", GUILayout.Width(68f)))
-        showMission = false;
+            GUILayout.BeginArea(panel, GUI.skin.box);
 
-    GUILayout.EndHorizontal();
-    GUILayout.Space(8f);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(missionInFrench ? "Langue" : "Language");
+            GUILayout.FlexibleSpace();
 
-    if (GUILayout.Button(missionInFrench ? "Présentation" : "Mission briefing"))
-        showTechnicalSheet = false;
+            if (GUILayout.Button("FR", GUILayout.Width(44f)))
+                missionInFrench = true;
 
-    if (GUILayout.Button(missionInFrench ? "Fiche technique" : "Technical sheet"))
-        showTechnicalSheet = true;
+            if (GUILayout.Button("EN", GUILayout.Width(44f)))
+                missionInFrench = false;
 
-    GUILayout.Space(10f);
+            if (GUILayout.Button(missionInFrench ? "Fermer" : "Close", GUILayout.Width(68f)))
+                showMission = false;
 
-    var textStyle = new GUIStyle(GUI.skin.label);
-    textStyle.wordWrap = true;
-    textStyle.fontSize = Mathf.Max(12, buttonStyle.fontSize - 1);
+            GUILayout.EndHorizontal();
+            GUILayout.Space(8f);
 
-    missionScroll = GUILayout.BeginScrollView(missionScroll);
-    GUILayout.Label(
-        showTechnicalSheet ? GetTechnicalSheet() : GetMissionBriefing(),
-        textStyle);
-    GUILayout.EndScrollView();
+            if (GUILayout.Button(missionInFrench ? "Présentation" : "Mission briefing"))
+                showTechnicalSheet = false;
 
-    GUILayout.EndArea();
-}
+            if (GUILayout.Button(missionInFrench ? "Fiche technique" : "Technical sheet"))
+                showTechnicalSheet = true;
 
-private string GetMissionBriefing()
-{
-    if (missionInFrench)
-    {
-        return "Mission EOSAT-1\n\n"
-            + "Ton objectif est de comprendre comment le satellite s’oriente pendant son orbite. "
-            + "Change de vue pour repérer la Terre et le Soleil autour du satellite, "
-            + "puis observe ce qui change lorsqu’il passe dans l’ombre de la Terre.\n\n"
-            + "Utilise Pause pour examiner un moment précis, puis Replay pour reprendre "
-            + "l’observation depuis le début.";
-    }
+            GUILayout.Space(10f);
 
-    return "EOSAT-1 Mission\n\n"
-        + "Your objective is to understand how the spacecraft is oriented as it orbits Earth. "
-        + "Switch views to locate Earth and the Sun relative to the spacecraft, "
-        + "then observe what changes as it enters Earth's shadow.\n\n"
-        + "Use Pause to examine a specific moment, then Replay to start your observation again.";
-}
+            var textStyle = new GUIStyle(GUI.skin.label);
+            textStyle.wordWrap = true;
+            textStyle.fontSize = Mathf.Max(12, buttonStyle.fontSize - 1);
 
-private string GetTechnicalSheet()
-{
-    if (missionInFrench)
-    {
-        return "EOSAT-1 · Fiche technique\n\n"
-            + "Source — Télémétrie enregistrée (CSV)\n"
-            + "Caméra — 5 points de vue\n"
-            + "Vitesse de lecture — 0,25× à 4×\n\n"
-            + "Commandes\n"
-            + "Vues 1 à 5 — Changer de point de vue.\n"
-            + "Pause / Reprendre (P) — Mettre en pause ou reprendre au même moment.\n"
-            + "Replay (R) — Relancer la lecture depuis le début.\n"
-            + "Previous (←) — Aller au point enregistré précédent.\n"
-+ "Next (→) — Aller au point enregistré suivant.\n"
-            + "Slower (↓) — Passer à la vitesse inférieure.\n"
-            + "Faster (↑) — Passer à la vitesse supérieure.";
-    }
+            missionScroll = GUILayout.BeginScrollView(missionScroll);
+            GUILayout.Label(showTechnicalSheet ? GetTechnicalSheet() : GetMissionBriefing(), textStyle);
+            GUILayout.EndScrollView();
 
-    return "EOSAT-1 · Technical sheet\n\n"
-        + "Source — Recorded telemetry (CSV)\n"
-        + "Camera — 5 viewpoints\n"
-        + "Playback speed — 0.25× to 4×\n\n"
-        + "Controls\n"
-        + "Views 1–5 — Switch camera views.\n"
-        + "Pause / Resume (P) — Pause or pick up where you left off.\n"
-        + "Replay (R) — Restart playback from the beginning.\n"
-        + "Previous (←) — Go to the previous recorded point.\n"
-+ "Next (→) — Go to the next recorded point.\n"
-        + "Slower (↓) — Step down one playback speed.\n"
-        + "Faster (↑) — Step up one playback speed.";
-}
+            GUILayout.EndArea();
+        }
+
+        string GetMissionBriefing()
+        {
+            if (missionInFrench)
+            {
+                return "Mission EOSAT-1\n\n"
+                    + "Ton objectif est de comprendre comment le satellite s’oriente pendant son orbite. "
+                    + "Change de vue pour repérer la Terre et le Soleil autour du satellite, "
+                    + "puis observe ce qui change lorsqu’il passe dans l’ombre de la Terre.\n\n"
+                    + "Utilise Pause pour examiner un moment précis, puis Replay pour reprendre "
+                    + "l’observation depuis le début.";
+            }
+
+            return "EOSAT-1 Mission\n\n"
+                + "Your objective is to understand how the spacecraft is oriented as it orbits Earth. "
+                + "Switch views to locate Earth and the Sun relative to the spacecraft, "
+                + "then observe what changes as it enters Earth's shadow.\n\n"
+                + "Use Pause to examine a specific moment, then Replay to start your observation again.";
+        }
+
+        string GetTechnicalSheet()
+        {
+            if (missionInFrench)
+            {
+                return "EOSAT-1 · Fiche technique\n\n"
+                    + "Source — Télémétrie enregistrée (CSV)\n"
+                    + "Caméra — 5 points de vue\n"
+                    + "Vitesse de lecture — 0,25× à 4×\n\n"
+                    + "Commandes\n"
+                    + "Vues 1 à 5 — Changer de point de vue.\n"
+                    + "Pause / Reprendre (P) — Mettre en pause ou reprendre au même moment.\n"
+                    + "Replay (R) — Relancer la lecture depuis le début.\n"
+                    + "Previous (←) — Aller au point enregistré précédent.\n"
+                    + "Next (→) — Aller au point enregistré suivant.\n"
+                    + "Slower (↓) — Passer à la vitesse inférieure.\n"
+                    + "Faster (↑) — Passer à la vitesse supérieure.";
+            }
+
+            return "EOSAT-1 · Technical sheet\n\n"
+                + "Source — Recorded telemetry (CSV)\n"
+                + "Camera — 5 viewpoints\n"
+                + "Playback speed — 0.25× to 4×\n\n"
+                + "Controls\n"
+                + "Views 1–5 — Switch camera views.\n"
+                + "Pause / Resume (P) — Pause or pick up where you left off.\n"
+                + "Replay (R) — Restart playback from the beginning.\n"
+                + "Previous (←) — Go to the previous recorded point.\n"
+                + "Next (→) — Go to the next recorded point.\n"
+                + "Slower (↓) — Step down one playback speed.\n"
+                + "Faster (↑) — Step up one playback speed.";
+        }
+
         void OnGUI()
         {
             if (source == null || hideInterfaceFor2D) return;
@@ -540,34 +551,33 @@ private string GetTechnicalSheet()
                 e.Use();
             }
 
-            int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 30f), 11, 18);   // smaller text in a small Game view
+            int fs = OverlayFontSize;   // smaller text in a small Game view
             bool alarm = health.Level == HealthLevel.Stale || health.Level == HealthLevel.BadData || health.Level == HealthLevel.Disconnected;
             bool notOk = health.Level != HealthLevel.Ok;
             bool jammed = Shown.Antenna == "Jammed";
 
-           // 1. Soft amber tint
-if (alarm)
-{
-    Color previousColor = GUI.color;
-    GUI.color = new Color(1f, 0.72f, 0.32f, 0.12f);
+            // 1. soft amber tint: the spacecraft stays visible
+            if (alarm)
+            {
+                Color previousColor = GUI.color;
+                GUI.color = new Color(1f, 0.72f, 0.32f, 0.12f);
+                GUI.DrawTexture(new Rect(0f, 0f, Screen.width, Screen.height), Texture2D.whiteTexture);
+                GUI.color = previousColor;
+            }
 
-    GUI.DrawTexture(
-        new Rect(0f, 0f, Screen.width, Screen.height),
-        Texture2D.whiteTexture);
-
-    GUI.color = previousColor;
-} 
-            // 2. text banners (always visible, even with the Info panel closed)
+            // 2. text banners (always visible, even with the Info panel closed). Centred in the part of the
+            //    screen that an open debug panel does not cover, so the panel can never hide them.
             var banner = new GUIStyle(GUI.skin.label);
             banner.fontSize = fs;
             banner.fontStyle = FontStyle.Bold;
             banner.alignment = TextAnchor.MiddleCenter;
             banner.wordWrap = true;
             banner.normal.textColor = WarnTextColor;
-            float bw = Mathf.Min(Screen.width * 0.6f, 760f);
+            float freeWidth = Screen.width - (DebugPanelExpanded ? DebugPanelWidth + 10f : 0f);
+            float bw = Mathf.Min(Mathf.Min(Screen.width * 0.6f, 760f), freeWidth - 20f);
             float bh = fs * 2.6f;
-            float bx = (Screen.width - bw) * 0.5f;
-            float by = 10f + fs * 2f + 6f + 24f + 8f;
+            float bx = (freeWidth - bw) * 0.5f;
+            float by = OverlaySecondRowY + 24f + 8f;
             if (notOk)
             {
                 GUI.DrawTexture(new Rect(bx, by, bw, bh), panelTexture);
@@ -590,51 +600,16 @@ if (alarm)
             if (GUI.Button(new Rect(10f, 10f, Mathf.Max(120f, fs * 14f), btnH), label, btn))
                 showInfo = !showInfo;
             GUI.backgroundColor = savedBg;
-            GUI.backgroundColor = savedBg;
-DrawMissionMenu(btn);
-if (gameObject.scene.name == "V1_Rose_Tests" && !showInfo)
-if (gameObject.scene.name == "V1_Rose_Tests" && !showInfo)
-{
-    float testY = 10f + btnH + 6f;
-    var testButton = new GUIStyle(btn);
-    testButton.fontSize = Mathf.Max(11, fs - 2);
 
-    bool showViewCheck = lpTestRunner != null && lpTestRunner.AreTestsVisible;
-var viewCheckLabel = new GUIContent("View Check");
-float viewCheckWidth = testButton.CalcSize(viewCheckLabel).x + 8f;
-float currentViewX = showViewCheck ? 10f + viewCheckWidth + 8f : 10f;
+            DrawMissionMenu(btn);
 
-if (showViewCheck &&
-    GUI.Button(new Rect(10f, testY, viewCheckWidth, 24f), viewCheckLabel, testButton))
-    {
-        cameraTestEndsAt = Time.unscaledTime + 60f;
-    }
-if (testCameraRig == null)
-{
-    testCameraRig = FindFirstObjectByType<CameraRig>();
-}
-
-if (testCameraRig != null)
-{
-    int viewIndex = testCameraRig.CurrentIndex;
-    if (viewIndex >= 0 && viewIndex < testViewNames.Length)
-    {
-        GUI.Box(new Rect(currentViewX, testY, 240f, 24f),
-            $"Current View: {testViewNames[viewIndex]}");
-    }
-}
-    if (cameraTestEndsAt > 0f)
-    {
-        int secondsLeft = Mathf.Max(0,
-            Mathf.CeilToInt(cameraTestEndsAt - Time.unscaledTime));
-
-        string message = secondsLeft > 0
-            ? $"{secondsLeft}s | Name the active view.\nSwitch views, then name the new view."
-            : "Time is up.";
-if (showViewCheck)
-        GUI.Box(new Rect(10f, testY + 30f, 280f, 48f), message);
-    }
-}
+            // 4. name of the active view, under the Info button
+            if (!showInfo && cameraRig != null)
+            {
+                int viewIndex = cameraRig.CurrentIndex;
+                if (viewIndex >= 0 && viewIndex < ViewLabels.Length)
+                    GUI.Box(new Rect(10f, OverlaySecondRowY, CurrentViewBoxWidth, 24f), "Current View: " + ViewLabels[viewIndex]);
+            }
 
             if (!showInfo) return;
 
@@ -676,7 +651,7 @@ if (showViewCheck)
             style.wordWrap = true;
             style.normal.textColor = health.Level == HealthLevel.Ok ? OkTextColor : WarnTextColor;
 
-            float maxWidth = hasRunner ? Screen.width * 0.5f - 20f : Screen.width - 20f;
+            float maxWidth = Screen.width - DebugPanelWidth - (DebugPanelWidth > 0f ? 30f : 20f);   // clear of a debug panel on the right
             float width = Mathf.Min(1100f, maxWidth);
             string text = sb.ToString();
             float height = style.CalcHeight(new GUIContent(text), width) + 6f;

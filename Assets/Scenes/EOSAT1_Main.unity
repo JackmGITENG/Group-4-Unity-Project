@@ -1124,6 +1124,7 @@ GameObject:
   m_Component:
   - component: {fileID: 965470207}
   - component: {fileID: 965470208}
+  - component: {fileID: 965470209}
   m_Layer: 0
   m_Name: Controller
   m_TagString: Untagged
@@ -1181,7 +1182,21 @@ MonoBehaviour:
   earthAlphaInEclipse: 0.9
   earthAlphaInSunlight: 0.9
   teamName: Artemis3-GP4
-  lpTestRunner: {fileID: 2128060103}
+  hideInterfaceFor2D: 0
+--- !u!114 &965470209
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 965470206}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 8501ffcf405a8fd428649189d75c6a80, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.PlaybackController
+  viz: {fileID: 965470208}
+  showDesktopControls: 1
 --- !u!1 &1093870085 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e8b7c033640226e44896c684cc29250a, type: 3}

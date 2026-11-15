@@ -39,8 +39,10 @@ namespace EOSAT1
         public void Update(IFrameSource src)
         {
             double since = src.SecondsSinceLastFrame;
-            bool rx = src.Connected && since < DeadAfterSeconds;
-            bool fresh = since < StaleAfterSeconds;
+            // A replay the user paused on purpose is not a data loss: the newest frame is the one being looked at.
+            bool held = src.Held;
+            bool rx = src.Connected && (held || since < DeadAfterSeconds);
+            bool fresh = held || since < StaleAfterSeconds;
 
             int w = 0;
             if (rx) w |= RxOk;

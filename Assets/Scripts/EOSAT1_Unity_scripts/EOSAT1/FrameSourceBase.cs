@@ -32,6 +32,10 @@ namespace EOSAT1
         long BadLines { get; }
         bool LastLineParsedOk { get; }
         double SecondsSinceLastFrame { get; }   // +Infinity if no frame yet
+
+        /// <summary>True while the source is holding on purpose (the user paused a recorded replay).
+        /// No new frames arrive, but that is not a data loss, so no warning is raised.</summary>
+        bool Held { get; }
         string LastError { get; }
 
         /// <summary>Optional status line back to the server (ICD section 7). May do nothing.</summary>
@@ -58,6 +62,7 @@ namespace EOSAT1
         public virtual void SendStatusLine(string json) { }
 
         public bool Connected { get { return connected; } }
+        public virtual bool Held { get { return false; } }
         public long FramesReceived { get { return Interlocked.Read(ref framesReceived); } }
         public long BadLines { get { return Interlocked.Read(ref badLines); } }
         public bool LastLineParsedOk { get { return lastLineOk; } }

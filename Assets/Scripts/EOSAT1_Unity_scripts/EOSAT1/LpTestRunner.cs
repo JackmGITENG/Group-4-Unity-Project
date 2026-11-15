@@ -990,29 +990,32 @@ namespace EOSAT1
         }
 
         // ------------------------------------------------------------------ test 8
+        // Test 8 cuts the feed (as if the data was lost) and checks that the warning appears and clears.
+        // This is NOT the user's Pause button: a user pause never raises the warning (see PlaybackController).
 
-        void PauseReplay()
+        /// <summary>Test 8: cut the feed (CSV source only).</summary>
+        public void PauseReplay()
         {
-            Debug.Log("PauseReplay reached");
             CsvFrameSource csv = viz != null ? viz.Source as CsvFrameSource : null;
             if (csv == null) { report = "Pause / resume works with Source Kind = CsvFile. (For the live stub, stop and restart it instead.)"; return; }
-            csv.Paused = true;
+            csv.SimulateDataLoss = true;
             pauseTimes.Add(Time.unscaledTime);
             viz.LogNote("PAUSE pressed");
             report = "Replay paused. Wait for the warning to appear, then press Resume. Repeat for 3 trials.";
         }
 
-        void ResumeReplay()
+        /// <summary>Test 8: restore the feed.</summary>
+        public void ResumeReplay()
         {
             CsvFrameSource csv = viz != null ? viz.Source as CsvFrameSource : null;
             if (csv == null) { report = "Pause / resume works with Source Kind = CsvFile."; return; }
-            csv.Paused = false;
+            csv.SimulateDataLoss = false;
             resumeTimes.Add(Time.unscaledTime);
             viz.LogNote("RESUME pressed");
             report = "Replay resumed. Press 'Test 8: show trials' when the warning has cleared.";
         }
 
-        void ShowTrials()
+        public void ShowTrials()
         {
             if (viz == null) { report = "Assign 'Viz'."; return; }
             var sb = new StringBuilder();
@@ -1053,7 +1056,10 @@ namespace EOSAT1
 
         // ------------------------------------------------------------------ report handling
 
-        void RunAllOffline()
+        /// <summary>The text of the last test run (what the panel shows).</summary>
+        public string Report { get { return report; } }
+
+        public void RunAllOffline()
         {
             var all = new StringBuilder();
             Action[] tests = { RunAttitudeAndDirections, RunProportions, RunBadInput, RunSmoothness, RunDeploymentAndEclipse, RunFourViews, RunEarthMap, RunContrast };
@@ -1075,40 +1081,21 @@ namespace EOSAT1
         }
 
         // ------------------------------------------------------------------ on-screen controls
-public bool AreTestsVisible => !collapsed;
 
-void OnGUI()
-{
-          var playbackKey = Event.current;
-if (playbackKey.type == EventType.KeyUp &&
-    playbackKey.keyCode == KeyCode.P &&
-    viz != null && viz.Source is CsvFrameSource csvPlayback)
-{
-    if (csvPlayback.Paused)
-        ResumeReplay();
-    else
-        PauseReplay();
+        public bool AreTestsVisible { get { return !collapsed; } }
 
-    playbackKey.Use();
-} 
-Event speedKey = Event.current;
-if (speedKey.type == EventType.KeyDown &&
-    viz != null && viz.Source is CsvFrameSource csvForSpeed)
-{
-    if (speedKey.keyCode == KeyCode.UpArrow)
-    {
-        csvForSpeed.ChangePlaybackSpeed(1);
-        speedKey.Use();
-    }
-    else if (speedKey.keyCode == KeyCode.DownArrow)
-    {
-        csvForSpeed.ChangePlaybackSpeed(-1);
-        speedKey.Use();
-    }
-} 
+        float viewCheckEndsAt;
+
+        void OnDisable()
+        {
+            if (viz != null) { viz.DebugPanelWidth = 0f; viz.DebugPanelExpanded = false; }
+        }
+
+        void OnGUI()
+        {
             if (viz != null && viz.hideInterfaceFor2D)
                 return;
-                
+
             int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 38f), 10, 16);
             var btn = new GUIStyle(GUI.skin.button);
             btn.fontSize = fs;
@@ -1119,6 +1106,15 @@ if (speedKey.type == EventType.KeyDown &&
 
             float w = Mathf.Min(600f, Screen.width * 0.5f);
             float h = collapsed ? fs * 2.6f : Screen.height - 20f;
+
+            // tell the display how much of the right-hand side this panel covers, so its banners,
+            // buttons and the playback bar stay clear of it
+            if (viz != null)
+            {
+                viz.DebugPanelWidth = w;
+                viz.DebugPanelExpanded = !collapsed;
+            }
+
             GUILayout.BeginArea(new Rect(Screen.width - w - 10f, 10f, w, h));
             if (GUILayout.Button(collapsed ? "LP tests" : "Hide LP tests", btn)) collapsed = !collapsed;
             if (!collapsed)
@@ -1149,84 +1145,32 @@ if (speedKey.type == EventType.KeyDown &&
                 GUILayout.EndScrollView();
             }
             GUILayout.EndArea();
-            if (viz != null && viz.Source is CsvFrameSource csvForButton)
-{
-    float right = Screen.width - 10f;
-    float y = Screen.height - 34f;
-    const float height = 24f;
 
-    string playbackLabel = csvForButton.Paused ? "Resume (P)" : "Pause (P)";
-    bool togglePause = GUI.Button(
-        new Rect(right - 120f, y, 120f, height), playbackLabel, btn);
+            DrawViewCheck(btn);
+        }
 
-    bool restart = GUI.Button(
-        new Rect(right - 216f, y, 90f, height), "Replay (R)", btn);
-float skipY = y - height - 6f;
-Event skipKey = Event.current;
+        /// <summary>Test 6 helper (view comprehension): a 60 s prompt asking the tester to name the active view.
+        /// Drawn next to the display's "Current View" box, only while the LP tests are open.</summary>
+        void DrawViewCheck(GUIStyle btn)
+        {
+            if (collapsed || viz == null || viz.InfoOpen) return;
 
-bool previousPressed = skipKey.type == EventType.KeyUp &&
-    skipKey.keyCode == KeyCode.LeftArrow;
-bool nextPressed = skipKey.type == EventType.KeyUp &&
-    skipKey.keyCode == KeyCode.RightArrow;
+            var small = new GUIStyle(btn);
+            small.fontSize = Mathf.Max(11, VizController.OverlayFontSize - 2);
+            var content = new GUIContent("View Check");
+            float y = VizController.OverlaySecondRowY;
+            float x = 10f + VizController.CurrentViewBoxWidth + 8f;
+            if (GUI.Button(new Rect(x, y, small.CalcSize(content).x + 8f, 24f), content, small))
+                viewCheckEndsAt = Time.unscaledTime + 60f;
 
-if (previousPressed || nextPressed)
-    skipKey.Use();
-
-
-    bool previousClicked = GUI.Button(
-    new Rect(right - 246f, skipY, 120f, height), "Previous (←)", btn);
-
-bool nextClicked = GUI.Button(
-    new Rect(right - 120f, skipY, 120f, height), "Next (→)", btn);
-
-if (previousPressed || nextPressed || previousClicked || nextClicked)
-{
-    viz.Unfreeze();
-    csvForButton.SkipPlayback(previousPressed || previousClicked ? -1 : 1);
-}
-    string speedLabel = $"Faster (↑) {csvForButton.PlaybackSpeed:0.##}×";
-    bool faster = GUI.Button(
-        new Rect(right - 342f, y, 120f, height), speedLabel, btn);
-
-    bool slower = GUI.Button(
-        new Rect(right - 438f, y, 90f, height), "Slower (↓)", btn);
-
-  Event replayControlsKey = Event.current;
-
-if (replayControlsKey.type == EventType.KeyUp &&
-    replayControlsKey.modifiers == EventModifiers.None)
-{
-    switch (replayControlsKey.keyCode)
-    {
-        case KeyCode.R:
-            restart = true;
-            replayControlsKey.Use();
-            break;
-
-     
-    }
-}
-
-    if (restart)
-    {
-        csvForButton.RestartPlayback();
-        viz.Unfreeze();
-    }
-
-    if (slower)
-        csvForButton.ChangePlaybackSpeed(-1);
-
-    if (faster)
-        csvForButton.ChangePlaybackSpeed(1);
-
-    if (togglePause)
-    {
-        if (csvForButton.Paused)
-            ResumeReplay();
-        else
-            PauseReplay();
-    }
-}
+            if (viewCheckEndsAt > 0f)
+            {
+                int secondsLeft = Mathf.Max(0, Mathf.CeilToInt(viewCheckEndsAt - Time.unscaledTime));
+                string message = secondsLeft > 0
+                    ? secondsLeft + "s | Name the active view.\nSwitch views, then name the new view."
+                    : "Time is up.";
+                GUI.Box(new Rect(10f, y + 30f, 280f, 48f), message);
+            }
         }
     }
 }

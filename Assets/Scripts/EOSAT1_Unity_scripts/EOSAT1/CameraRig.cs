@@ -43,6 +43,8 @@ namespace EOSAT1
 
         Renderer earthRenderer;
         bool inited;
+        VizController viz;
+        bool vizSearched;
 
         void Start() { EnsureInit(); }
 
@@ -140,11 +142,15 @@ namespace EOSAT1
 
         void OnGUI()
         {
-            VizController viz = FindFirstObjectByType<VizController>();
+            if (!vizSearched)
+            {
+                viz = FindAnyObjectByType<VizController>();   // once, not on every GUI event
+                vizSearched = true;
+            }
 
             if (viz != null && viz.hideInterfaceFor2D)
-              return;
-              
+                return;
+
             Event e = Event.current;
             if (e != null)
             {

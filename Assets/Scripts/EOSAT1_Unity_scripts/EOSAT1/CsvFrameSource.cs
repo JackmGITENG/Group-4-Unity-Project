@@ -1,5 +1,5 @@
-using System.Collections.Concurrent;
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Threading;
@@ -13,14 +13,32 @@ namespace EOSAT1
     /// (target spec DC8: identical display from identical data).
     /// Column names follow the ICD flattening: nested names joined with "_",
     /// vectors as _x/_y/_z, quaternion as _x/_y/_z/_w, booleans as 0/1.
+    ///
+    /// Two different ways to stop the rows, on purpose:
+    ///   UserPaused        the user pressed Pause. The source reports Held, so no data warning is raised.
+    ///   SimulateDataLoss  the LP test harness (Test 8) cuts the feed to check that the warning DOES appear.
     /// </summary>
     public class CsvFrameSource : FrameSourceBase
     {
+        static readonly double[] PlaybackSpeeds = { 0.25, 0.5, 1.0, 2.0, 4.0 };
+        const int DefaultSpeedIndex = 2;
+
+        struct Command
+        {
+            public bool Absolute;   // true: go to row Value; false: step by Value rows
+            public int Value;
+        }
+
         readonly List<string> jsonRows = new List<string>();
         readonly double framesPerSecond;
         readonly bool loop;
+        readonly ConcurrentQueue<Command> commands = new ConcurrentQueue<Command>();
         Thread thread;
-        volatile bool paused;
+        volatile bool userPaused;
+        volatile bool resumePending;   // resumed, but the next row has not been delivered yet
+        volatile bool simulateDataLoss;
+        volatile int speedIndex = DefaultSpeedIndex;
+        volatile int currentRow = -1;
 
         /// <param name="framesPerSecond">1 = the rate of the real feed. Higher = faster replay.</param>
         public CsvFrameSource(string csvText, double framesPerSecond, bool loop)
@@ -45,13 +63,34 @@ namespace EOSAT1
             }
         }
 
-        /// <summary>While true no new frames are delivered (used to test the lost-data warning, Test 8).</summary>
-        public bool Paused { get { return paused; } set { paused = value; } }
+        /// <summary>The user paused the replay. Rows stop, the display holds, and no data warning is raised.</summary>
+        public bool UserPaused
+        {
+            get { return userPaused; }
+            set
+            {
+                if (userPaused && !value) resumePending = true;   // still "held" until the next row arrives
+                userPaused = value;
+            }
+        }
+
+        /// <summary>Test 8 only: stop delivering rows as if the feed was lost, so the data warning must appear.</summary>
+        public bool SimulateDataLoss { get { return simulateDataLoss; } set { simulateDataLoss = value; } }
+
+        public override bool Held { get { return (userPaused || resumePending) && !simulateDataLoss; } }
 
         public int RowCount { get { return jsonRows.Count; } }
 
+        /// <summary>Index of the row delivered last (-1 before the first one).</summary>
+        public int CurrentRow { get { return currentRow; } }
+
         /// <summary>Every row rebuilt as the JSON line the socket would carry (used by the LP tests).</summary>
         public IList<string> JsonRows { get { return jsonRows; } }
+
+        public double PlaybackSpeed { get { return PlaybackSpeeds[speedIndex]; } }
+
+        /// <summary>Rows per second at speed 1 (the rate the file is fed at).</summary>
+        public double BaseFramesPerSecond { get { return framesPerSecond; } }
 
         public override string Description
         {
@@ -80,90 +119,86 @@ namespace EOSAT1
             connected = false;
         }
 
-        static readonly double[] playbackSpeeds = { 0.25, 0.5, 1.0, 2.0, 4.0 };
-volatile int speedIndex = 2;
-readonly ConcurrentQueue<int> playbackCommands = new ConcurrentQueue<int>();
-
-public double PlaybackSpeed => playbackSpeeds[speedIndex];
-
-public void ChangePlaybackSpeed(int direction)
-{
-    speedIndex = Math.Max(0, Math.Min(playbackSpeeds.Length - 1,
-        speedIndex + direction));
-}
-
-public void RestartPlayback()
-{
-    playbackCommands.Enqueue(0);
-    Paused = false;
-}
-
-public void SkipPlayback(int direction)
-{
-    if (direction != 0)
-        playbackCommands.Enqueue(Math.Sign(direction));
-}
-
-void Run()
-{
-    int nextRow = 0;
-    int lastShownRow = -1;
-
-    while (running)
-    {
-        if (jsonRows.Count == 0)
+        /// <summary>+1 = one step faster, -1 = one step slower (0.25x to 4x).</summary>
+        public void ChangePlaybackSpeed(int direction)
         {
-            Thread.Sleep(20);
-            continue;
+            speedIndex = Math.Max(0, Math.Min(PlaybackSpeeds.Length - 1, speedIndex + direction));
         }
 
-        int rowToShow;
-        if (playbackCommands.TryDequeue(out int command))
+        /// <summary>Back to the first row, playing.</summary>
+        public void RestartPlayback()
         {
-            if (command == 0)
-            {
-                rowToShow = 0;
-            }
-            else
-            {
-                int targetRow = Math.Max(0,
-                    Math.Min(jsonRows.Count - 1, lastShownRow + command));
+            SeekRow(0);
+            UserPaused = false;
+        }
 
-                if (targetRow == lastShownRow)
+        /// <summary>Move by a number of rows (works while paused: that one row is shown).</summary>
+        public void SkipPlayback(int rows)
+        {
+            if (rows == 0) return;
+            Command c;
+            c.Absolute = false;
+            c.Value = rows;
+            commands.Enqueue(c);
+        }
+
+        /// <summary>Jump to a row (works while paused: that row is shown).</summary>
+        public void SeekRow(int row)
+        {
+            Command c;
+            c.Absolute = true;
+            c.Value = row;
+            commands.Enqueue(c);
+        }
+
+        void Run()
+        {
+            int nextRow = 0;
+
+            while (running)
+            {
+                int count = jsonRows.Count;
+                if (count == 0)
+                {
+                    Thread.Sleep(20);
                     continue;
+                }
 
-                rowToShow = targetRow;
+                int rowToShow;
+                Command command;
+                if (commands.TryDequeue(out command))
+                {
+                    int target = command.Absolute ? command.Value : currentRow + command.Value;
+                    target = Math.Max(0, Math.Min(count - 1, target));
+                    if (!command.Absolute && target == currentRow) continue;   // already at the first or last row
+                    rowToShow = target;
+                }
+                else
+                {
+                    if (userPaused || simulateDataLoss || nextRow >= count)
+                    {
+                        Thread.Sleep(20);
+                        continue;
+                    }
+                    rowToShow = nextRow;
+                }
+
+                HandleLine(jsonRows[rowToShow]);
+                resumePending = false;
+                currentRow = rowToShow;
+                nextRow = rowToShow + 1;
+                if (loop && nextRow == count) nextRow = 0;
+
+                double delay = 1000.0 / (framesPerSecond * PlaybackSpeed);
+                int delayMs = (int)Math.Max(1.0, Math.Min(int.MaxValue, delay));
+                while (delayMs > 0 && running && commands.IsEmpty)
+                {
+                    int sleepMs = Math.Min(20, delayMs);
+                    Thread.Sleep(sleepMs);
+                    delayMs -= sleepMs;
+                }
             }
         }
-        else
-        {
-            if (paused || nextRow >= jsonRows.Count)
-            {
-                Thread.Sleep(20);
-                continue;
-            }
-
-            rowToShow = nextRow;
-        }
-
-        HandleLine(jsonRows[rowToShow]);
-        lastShownRow = rowToShow;
-        nextRow = rowToShow + 1;
-
-        if (loop && nextRow == jsonRows.Count)
-            nextRow = 0;
-
-        double delay = 1000.0 / (framesPerSecond * PlaybackSpeed);
-        int delayMs = (int)Math.Max(1.0, Math.Min(int.MaxValue, delay));
-
-        while (delayMs > 0 && running && playbackCommands.IsEmpty)
-        {
-            int sleepMs = Math.Min(20, delayMs);
-            Thread.Sleep(sleepMs);
-            delayMs -= sleepMs;
-        }
-    }
-}
 
         // ---------------------------------------------------------------
 
