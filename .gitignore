@@ -47,3 +47,6 @@ vr_logs/
 
 # Per-machine runtime settings written by the app (host, port, language)
 /eosat1_settings.json
+
+# Written by Unity during a build (performance test package) and deleted again afterwards
+/Assets/Resources/PerformanceTestRun*
