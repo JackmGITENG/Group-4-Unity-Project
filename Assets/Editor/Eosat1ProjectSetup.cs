@@ -84,7 +84,33 @@ namespace EOSAT1.EditorTools
                 done.Add("asset serialization -> Force Text");
             }
 
-            // 5. components the main scene needs
+            // 5. TextMesh Pro text needs its "Essential Resources" (default font + shaders) in the project.
+            //    Only the essentials are imported, never the Examples & Extras.
+            if (!File.Exists("Assets/TextMesh Pro/Resources/TMP Settings.asset"))
+            {
+                const string essentials = "Packages/com.unity.ugui/Package Resources/TMP Essential Resources.unitypackage";
+                if (File.Exists(Path.GetFullPath(essentials)))
+                {
+                    UnityEditor.AssetPackage.Package.Import(essentials, false);
+                    done.Add("imported TextMesh Pro Essential Resources (run this menu once more when the import has finished)");
+                }
+                else Debug.LogError("EOSAT1 setup: TMP Essential Resources package not found at " + essentials);
+            }
+
+            else
+            {
+                // The font's .meta in Unity's own TMP package is in an old format, which Unity reports as a
+                // warning on every import. Re-saving it once in the current format removes the warning.
+                const string fontPath = "Assets/TextMesh Pro/Fonts/LiberationSans.ttf";
+                string metaPath = fontPath + ".meta";
+                if (File.Exists(metaPath) && File.ReadAllText(metaPath).Contains("serializedVersion: 2\n  fontSize"))
+                {
+                    AssetDatabase.ForceReserializeAssets(new[] { fontPath }, ForceReserializeAssetsOptions.ReserializeMetadata);
+                    done.Add("re-saved " + metaPath + " in the current format");
+                }
+            }
+
+            // 6. components the main scene needs
             Scene scene = SceneManager.GetActiveScene();
             if (scene.path != MainScenePath)
                 scene = EditorSceneManager.OpenScene(MainScenePath, OpenSceneMode.Single);
@@ -187,6 +213,24 @@ namespace EOSAT1.EditorTools
                 changed = true;
             }
 
+            SessionRecorder recorder = Object.FindAnyObjectByType<SessionRecorder>();
+            if (recorder == null)
+            {
+                recorder = Undo.AddComponent<SessionRecorder>(viz.gameObject);
+                done.Add("added SessionRecorder to '" + viz.gameObject.name + "'");
+                changed = true;
+            }
+            if (recorder.viz != viz) { recorder.viz = viz; EditorUtility.SetDirty(recorder); changed = true; }
+
+            if (Object.FindAnyObjectByType<ReferenceVectors>() == null)
+            {
+                var go = new GameObject("ReferenceVectors");
+                Undo.RegisterCreatedObjectUndo(go, "EOSAT1 setup");
+                go.AddComponent<ReferenceVectors>().viz = viz;
+                done.Add("added 'ReferenceVectors' object (spacecraft->Earth and spacecraft->Sun arrows)");
+                changed = true;
+            }
+
             // shared materials (assets, so their shaders are always included in a build)
             Material unlit = EnsureUnlitMaterial(MaterialFolder + "/EOSAT1_Unlit.mat", Color.white, false, done);
             Material fade = EnsureUnlitMaterial(MaterialFolder + "/EOSAT1_Fade.mat", new Color(0f, 0f, 0f, 0f), true, done);
@@ -204,6 +248,12 @@ namespace EOSAT1.EditorTools
             if (xr.headCamera == null && Camera.main != null) { xr.headCamera = Camera.main; EditorUtility.SetDirty(xr); changed = true; }
             if (xr.lineMaterial != unlit) { xr.lineMaterial = unlit; EditorUtility.SetDirty(xr); changed = true; }
             if (xr.fadeMaterial != fade) { xr.fadeMaterial = fade; EditorUtility.SetDirty(xr); changed = true; }
+            if (Object.FindAnyObjectByType<VrInterface>() == null)
+            {
+                xr.gameObject.AddComponent<VrInterface>();
+                done.Add("added VrInterface (VR menu, status panel, spin-rate plot) to 'XR'");
+                changed = true;
+            }
             if (Object.FindAnyObjectByType<PerfRecorder>() == null)
             {
                 xr.gameObject.AddComponent<PerfRecorder>();

@@ -4,36 +4,33 @@ using UnityEngine.Rendering;
 namespace EOSAT1
 {
     /// <summary>
-    /// Thin lines through the centre of the spacecraft along its three BODY axes (ICD definition), so the attitude
-    /// from the data can be read at a glance. Each line goes through the centre and out the same distance both ways.
+    /// The spacecraft's three reference axes, drawn as arrows from its centre and attached to it, so the attitude
+    /// from the data can be read at a glance. Each arrow has its letter at the tip; a thinner, dimmer line carries
+    /// on through the centre on the negative side.
     ///
-    ///   red   = body X  along-track (direction of travel in normal pointing)
-    ///   green = body Y  cross-track, the solar wing axis
-    ///   blue  = body Z  camera boresight, points at the Earth in normal (nadir) pointing
+    /// Which direction is called X, Y or Z is NOT decided here: it comes from AxisConvention (open question Q1),
+    /// the one place that holds the display convention. The directions themselves are ICD body directions put
+    /// through AxisConverter, like everything else.
     ///
-    /// The colours follow the BODY axis names (x red, y green, z blue). Because AxisConverter swaps Y and Z between
-    /// the simulator and Unity, body Y is Unity's local Z and body Z is Unity's local Y on the Spacecraft object, so
-    /// these colours will not match Unity's own move-tool arrows for Y and Z. That is expected.
-    ///
-    /// The lines copy the Spacecraft object's position and rotation every frame instead of being its children, so the
-    /// LP tests that measure the spacecraft's size (Test 6) never count them.
-    /// Press X in Play mode to show or hide them. Delete the object (or untick this component) to remove them.
+    /// The arrows copy the Spacecraft object's position and rotation every frame instead of being its children,
+    /// so the LP tests that measure the spacecraft's size (Test 6, Test 9) never count them.
+    /// Press X in Play mode (desktop) or use the VR menu to show or hide them.
     /// </summary>
     public class BodyAxes : MonoBehaviour
     {
         public VizController viz;
-        [Tooltip("How far each line reaches from the centre, in real metres (0.5 = 50 cm each way).")]
+        [Tooltip("How far each arrow reaches from the centre, in real metres (0.5 = 50 cm).")]
         public float halfLengthMeters = 0.5f;
         [Tooltip("Line thickness in real metres (0.004 = 4 mm).")]
         public float widthMeters = 0.004f;
         public bool visible = true;
-
-        // kept just below the Sun glow's bloom threshold (0.9) so the lines do not glow
-        static readonly Color XColor = new Color(0.85f, 0.20f, 0.20f);
-        static readonly Color YColor = new Color(0.20f, 0.80f, 0.30f);
-        static readonly Color ZColor = new Color(0.25f, 0.45f, 0.85f);
+        [Tooltip("Letters at the arrow tips.")]
+        public bool showLabels = true;
 
         Transform root;
+        readonly Transform[] arrows = new Transform[3];
+        readonly WorldLabel[] labels = new WorldLabel[3];
+        float scale = 1f;
 
         void Start()
         {
@@ -44,42 +41,83 @@ namespace EOSAT1
                 enabled = false;
                 return;
             }
-            root = new GameObject("BodyAxesLines").transform;
-            float scale = Mathf.Max(viz.modelScale, 0.0001f);   // the model is shown modelScale times real size
-            MakeLine("Body X (along-track)", Vector3.right, XColor, scale);
-            MakeLine("Body Y (wing axis)", Vector3.forward, YColor, scale);    // body Y = Unity local Z
-            MakeLine("Body Z (camera, nadir)", Vector3.up, ZColor, scale);     // body Z = Unity local Y
+            scale = Mathf.Max(viz.modelScale, 0.0001f);   // the model is shown modelScale times real size
+            Build();
+            AxisConvention.Changed += Build;
         }
 
-        void MakeLine(string name, Vector3 localAxis, Color color, float scale)
+        void Build()
+        {
+            if (root != null) Destroy(root.gameObject);
+            root = new GameObject("BodyAxesLines").transform;
+            AxisConvention.Arrow[] set = AxisConvention.BodyArrows;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 dir = AxisConvention.UnityLocal(set[i].IcdBodyDir).normalized;
+                arrows[i] = MakeArrow("Body " + set[i].Label + " (" + set[i].Meaning + ")", dir, set[i].Color);
+                labels[i] = SceneKit.Label(root, set[i].Label, set[i].Color, 0.05f * scale);
+                labels[i].transform.localPosition = dir * (halfLengthMeters * 1.1f * scale);
+            }
+        }
+
+        Transform MakeArrow(string name, Vector3 localDir, Color color)
         {
             var go = new GameObject(name);
             go.transform.SetParent(root, false);
+            float len = halfLengthMeters * scale;
+            float w = widthMeters * scale;
+            Material bright = SceneKit.Unlit(color);
+            Material dim = SceneKit.Unlit(new Color(color.r * 0.45f, color.g * 0.45f, color.b * 0.45f));
+
+            // positive side: the shaft, then a head that tapers to a point
+            Line(go.transform, "shaft", Vector3.zero, localDir * (len * 0.9f), w, w, bright);
+            Line(go.transform, "head", localDir * (len * 0.9f), localDir * len, w * 5f, 0f, bright);
+            // negative side: thinner and dimmer, so the direction is unmistakable
+            Line(go.transform, "tail", Vector3.zero, -localDir * len, w * 0.6f, w * 0.6f, dim);
+            return go.transform;
+        }
+
+        static void Line(Transform parent, string name, Vector3 a, Vector3 b, float startWidth, float endWidth, Material m)
+        {
+            var go = new GameObject(name);
+            go.transform.SetParent(parent, false);
             var lr = go.AddComponent<LineRenderer>();
             lr.useWorldSpace = false;
             lr.positionCount = 2;
-            lr.SetPosition(0, -localAxis * halfLengthMeters * scale);
-            lr.SetPosition(1, localAxis * halfLengthMeters * scale);
-            lr.widthMultiplier = widthMeters * scale;
+            lr.SetPosition(0, a);
+            lr.SetPosition(1, b);
+            lr.startWidth = startWidth;
+            lr.endWidth = endWidth;
             lr.alignment = LineAlignment.View;
-            lr.numCapVertices = 2;
+            lr.numCapVertices = endWidth > 0f ? 2 : 0;
             lr.shadowCastingMode = ShadowCastingMode.Off;
             lr.receiveShadows = false;
-
-            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
-            if (sh == null) sh = Shader.Find("Unlit/Color");
-            var m = new Material(sh);
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", color);
             lr.sharedMaterial = m;
-            lr.startColor = lr.endColor = color;
         }
 
-        void LateUpdate()   // after VizController has rotated the spacecraft this frame
+        /// <summary>Direction the i-th drawn arrow points in the world right now (0, 1, 2 = shown X, Y, Z). For tests.</summary>
+        public Vector3 ArrowWorldDirection(int i)
+        {
+            if (root == null || arrows[i] == null) return Vector3.zero;
+            LineRenderer shaft = arrows[i].Find("shaft").GetComponent<LineRenderer>();
+            Vector3 a = shaft.transform.TransformPoint(shaft.GetPosition(0));
+            Vector3 b = shaft.transform.TransformPoint(shaft.GetPosition(1));
+            return (b - a).normalized;
+        }
+
+        /// <summary>Copy the spacecraft's pose now (also called by tests right after a frame is applied).</summary>
+        public void Sync()
         {
             if (root == null) return;
             root.gameObject.SetActive(visible);
             root.SetPositionAndRotation(viz.spacecraft.position, viz.spacecraft.rotation);
+            for (int i = 0; i < 3; i++)
+                if (labels[i] != null) labels[i].gameObject.SetActive(showLabels);
+        }
+
+        void LateUpdate()   // after VizController has rotated the spacecraft this frame
+        {
+            Sync();
         }
 
         void OnGUI()
@@ -94,6 +132,7 @@ namespace EOSAT1
 
         void OnDestroy()
         {
+            AxisConvention.Changed -= Build;
             if (root != null) Destroy(root.gameObject);
         }
     }

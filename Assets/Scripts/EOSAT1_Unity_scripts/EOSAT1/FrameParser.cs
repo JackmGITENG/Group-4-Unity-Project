@@ -39,6 +39,22 @@ namespace EOSAT1
         public float SadaAngleDeg;
 
         public string AocsMode = "";
+
+        // ---- status values for display only (ICD section 5). They are optional in a frame: Has... says
+        //      whether the frame carried them, and nothing in the 3-D scene depends on them.
+        public bool HasGeo;               // orbit.lat_deg / lon_deg / alt_km were present
+        public double LatDeg, LonDeg, AltKm;
+        public bool HasRate;              // attitude.rate_body_deg_s was present
+        public Vector3 RateBodyDegS;      // body angular rate about body X, Y, Z (ICD body axes, NOT Unity axes), deg/s
+        public string Pointing = "";      // attitude.pointing
+        public string ScMode = "";        // mission.sc_mode
+        public string Phase = "";         // mission.phase
+        public bool HasContact;           // mission.in_contact was present
+        public bool InContact;
+        public string GroundStation = ""; // mission.ground_station
+        public string AntennaSensor = ""; // deploy.antenna.sensor: what the microswitch reports (may differ from the truth)
+        public bool HasAntennaDeployed;   // deploy.antenna.deployed was present
+        public bool AntennaDeployed;      // truth: is the antenna out
         public string RawJson = "";       // for the raw-data panel (DC13)
         public double ReceivedAtRealtime; // set by the receiver (Time.realtimeSinceStartupAsDouble)
     }
@@ -170,7 +186,57 @@ namespace EOSAT1
             JToken aocs = Opt(r, "attitude.aocs_mode");
             if (aocs != null) f.AocsMode = aocs.ToString();
 
+            ReadStatus(r, f);
+
             return f;
+        }
+
+        /// <summary>
+        /// Display-only status fields. All optional: a missing or badly typed one is simply left out
+        /// (Has... stays false / the text stays empty) and never makes the frame Bad.
+        /// </summary>
+        static void ReadStatus(JObject r, StateFrame f)
+        {
+            double lat, lon, alt;
+            if (TryNum(Opt(r, "orbit.lat_deg"), out lat) && TryNum(Opt(r, "orbit.lon_deg"), out lon) && TryNum(Opt(r, "orbit.alt_km"), out alt))
+            {
+                f.HasGeo = true;
+                f.LatDeg = lat;
+                f.LonDeg = lon;
+                f.AltKm = alt;
+            }
+
+            var rate = Opt(r, "attitude.rate_body_deg_s") as JArray;
+            double rx, ry, rz;
+            if (rate != null && rate.Count == 3 && TryNum(rate[0], out rx) && TryNum(rate[1], out ry) && TryNum(rate[2], out rz))
+            {
+                f.HasRate = true;
+                f.RateBodyDegS = new Vector3((float)rx, (float)ry, (float)rz);
+            }
+
+            f.Pointing = Text(Opt(r, "attitude.pointing"));
+            f.ScMode = Text(Opt(r, "mission.sc_mode"));
+            f.Phase = Text(Opt(r, "mission.phase"));
+            f.GroundStation = Text(Opt(r, "mission.ground_station"));
+            f.AntennaSensor = Text(Opt(r, "deploy.antenna.sensor"));
+
+            JToken contact = Opt(r, "mission.in_contact");
+            if (contact != null && contact.Type == JTokenType.Boolean) { f.HasContact = true; f.InContact = (bool)contact; }
+            JToken out_ = Opt(r, "deploy.antenna.deployed");
+            if (out_ != null && out_.Type == JTokenType.Boolean) { f.HasAntennaDeployed = true; f.AntennaDeployed = (bool)out_; }
+        }
+
+        static bool TryNum(JToken t, out double value)
+        {
+            value = 0.0;
+            if (t == null || (t.Type != JTokenType.Float && t.Type != JTokenType.Integer)) return false;
+            value = (double)t;
+            return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
+
+        static string Text(JToken t)
+        {
+            return t != null && t.Type == JTokenType.String ? t.ToString() : "";
         }
 
         static DeployInfo Deploy(JToken o, bool hasFraction)

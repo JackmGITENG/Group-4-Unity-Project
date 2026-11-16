@@ -6,11 +6,12 @@ using UnityEngine.UI;
 namespace EOSAT1
 {
     /// <summary>
-    /// PROTOTYPE 3D menu panel that floats beside the spacecraft (VR-style, world space).
+    /// 3D menu panel that floats beside the spacecraft on the DESKTOP view (world space).
     ///
     ///   - five buttons, one per camera view (same as keys 1-5)
-    ///   - solar wing status with a deployment angle (PLACEHOLDER angle: the data has no hinge angle yet)
-    ///   - a "Mission website" button (placeholder until the website exists)
+    ///   - solar wing status as "% deployed", from the data (deploy.wing_py / wing_my fraction)
+    ///
+    /// In a headset this panel is switched off: the VR menu and status panel (VrInterface) replace it.
     ///
     /// Everything is built in code when Play starts, so the scene only holds one empty object with this script.
     /// To remove the prototype: delete that object (or untick this component). Nothing else depends on it.
@@ -19,8 +20,7 @@ namespace EOSAT1
     /// stays put as the spacecraft tumbles. By default it turns to face the viewer so it stays readable from every
     /// view; untick 'Turn Toward Viewer' to lock its orientation too.
     ///
-    /// Mouse clicks work in the Game view now. For VR controllers later, add the XR Interaction Toolkit's
-    /// TrackedDeviceGraphicRaycaster to the generated canvas (or swap it for the GraphicRaycaster added here).
+    /// Mouse clicks work in the Game view.
     /// </summary>
     public class SpacecraftMenu : MonoBehaviour
     {
@@ -40,27 +40,18 @@ namespace EOSAT1
         [Tooltip("On: the panel rotates to face the viewer (readable from every view). Off: orientation fixed beside the spacecraft.")]
         public bool turnTowardViewer = true;
 
-        [Header("Placeholders")]
-        [Tooltip("Shown as the wing angle when a wing is DEPLOYED. Placeholder: the data has no hinge angle yet.")]
-        public float placeholderDeployedAngleDeg = 130f;
-        [Tooltip("Leave empty until the mission website exists.")]
-        public string websiteUrl = "";
-
         // canvas size in canvas units (scaled down to panelHeight metres)
-        const float W = 400f, H = 560f;
+        const float W = 400f, H = 440f;
         static readonly Color PanelColor = new Color(0.05f, 0.07f, 0.10f, 0.88f);
         static readonly Color ButtonColor = new Color(0.22f, 0.25f, 0.30f, 1f);
         static readonly Color ActiveColor = new Color(0.10f, 0.55f, 0.65f, 1f);
         static readonly Color TextColor = new Color(0.86f, 0.86f, 0.86f, 1f);      // kept below the bloom threshold
-        static readonly Color DimTextColor = new Color(0.60f, 0.63f, 0.68f, 1f);
-        static readonly Color WarnColor = new Color(0.85f, 0.45f, 0.35f, 1f);
 
         Transform panel;
         Canvas canvas;
         Font font;
         Image[] viewButtonImages;
-        Text wingPyText, wingMyText, statusText;
-        float statusUntil;
+        Text wingPyText, wingMyText;
 
         void Start()
         {
@@ -73,9 +64,6 @@ namespace EOSAT1
                 return;
             }
             font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            // with the articulated model, show the same deployed angle the model swings to
-            if (viz.spacecraftModel != null && viz.spacecraftModel.IsArticulated)
-                placeholderDeployedAngleDeg = viz.spacecraftModel.WingDeployedAngle;
             EnsureEventSystem();
             Build();
         }
@@ -117,15 +105,6 @@ namespace EOSAT1
             wingPyText = MakeText(panel, 20, y, W - 32, 30, "", 20, TextAnchor.MiddleLeft, TextColor, FontStyle.Normal);
             y += 32f;
             wingMyText = MakeText(panel, 20, y, W - 32, 30, "", 20, TextAnchor.MiddleLeft, TextColor, FontStyle.Normal);
-            y += 30f;
-            MakeText(panel, 20, y, W - 32, 24, "angle shown is a placeholder (" + placeholderDeployedAngleDeg.ToString("0") + "° when deployed)",
-                15, TextAnchor.MiddleLeft, DimTextColor, FontStyle.Italic);
-            y += 34f;
-
-            // website
-            MakeButton(panel, 12, y, W - 24, 44, "Mission website", 22, OpenWebsite);
-            y += 50f;
-            statusText = MakeText(panel, 12, y, W - 24, 30, "", 16, TextAnchor.MiddleCenter, WarnColor, FontStyle.Normal);
         }
 
         Image MakeImage(Transform parent, float x, float y, float w, float h, Color color)
@@ -210,23 +189,6 @@ namespace EOSAT1
             if (cameraRig != null) cameraRig.SetView(index);
         }
 
-        void OpenWebsite()
-        {
-            if (string.IsNullOrEmpty(websiteUrl))
-            {
-                ShowStatus("Website not connected yet (placeholder)");
-                return;
-            }
-            Application.OpenURL(websiteUrl);
-            ShowStatus("Opening the mission website...");
-        }
-
-        void ShowStatus(string s)
-        {
-            statusText.text = s;
-            statusUntil = Time.unscaledTime + 3f;
-        }
-
         // ------------------------------------------------------------------ every frame
 
         Camera ViewCamera()
@@ -267,8 +229,6 @@ namespace EOSAT1
             StateFrame f = viz.CurrentFrame;
             wingPyText.text = WingLine("+Y wing", f != null ? f.WingPy : default(DeployInfo), f != null);
             wingMyText.text = WingLine("-Y wing", f != null ? f.WingMy : default(DeployInfo), f != null);
-
-            if (statusText.text.Length > 0 && Time.unscaledTime > statusUntil) statusText.text = "";
         }
 
         string WingLine(string name, DeployInfo d, bool haveData)
@@ -276,13 +236,17 @@ namespace EOSAT1
             if (!haveData) return name + "   no data yet";
             switch (d.State)
             {
-                case DeployState.Deployed:  return name + "   DEPLOYED    " + placeholderDeployedAngleDeg.ToString("0") + "°";
-                case DeployState.Deploying: return name + "   DEPLOYING   " + (d.Fraction * placeholderDeployedAngleDeg).ToString("0") + "°  (" + (d.Fraction * 100f).ToString("0") + " %)";
-                case DeployState.Stowed:    return name + "   STOWED      0°";
+                case DeployState.Deployed:  return name + "   DEPLOYED    100 %";
+                case DeployState.Deploying: return name + "   DEPLOYING   " + (d.Fraction * 100f).ToString("0") + " %";
+                case DeployState.Stowed:    return name + "   STOWED      0 %";
                 case DeployState.Jammed:    return name + "   JAMMED";
                 default:                    return name + "   unknown";
             }
         }
+
+        // switching the component off hides the panel (VrInterface does this in a headset)
+        void OnDisable() { if (panel != null) panel.gameObject.SetActive(false); }
+        void OnEnable() { if (panel != null) panel.gameObject.SetActive(true); }
 
         void OnDestroy()
         {

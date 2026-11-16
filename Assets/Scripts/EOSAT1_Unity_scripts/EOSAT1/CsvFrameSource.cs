@@ -39,6 +39,7 @@ namespace EOSAT1
         volatile bool simulateDataLoss;
         volatile int speedIndex = DefaultSpeedIndex;
         volatile int currentRow = -1;
+        volatile bool atEnd;
 
         /// <param name="framesPerSecond">1 = the rate of the real feed. Higher = faster replay.</param>
         public CsvFrameSource(string csvText, double framesPerSecond, bool loop)
@@ -63,6 +64,25 @@ namespace EOSAT1
             }
         }
 
+        /// <summary>
+        /// Replays lines that are already JSON, exactly as they came over the socket: a session recorded by
+        /// SessionRecorder (or by vr_client_example.py --record). Lines that are not "state" frames are skipped
+        /// by the parser as usual.
+        /// </summary>
+        public static CsvFrameSource FromJsonLines(IEnumerable<string> lines, double framesPerSecond, bool loop, string label)
+        {
+            var src = new CsvFrameSource("", framesPerSecond, loop);
+            foreach (string raw in lines)
+            {
+                string line = raw.Trim();
+                if (line.Length > 0 && line.Contains("\"state\"")) src.jsonRows.Add(line);
+            }
+            src.label = label;
+            return src;
+        }
+
+        string label;
+
         /// <summary>The user paused the replay. Rows stop, the display holds, and no data warning is raised.</summary>
         public bool UserPaused
         {
@@ -77,12 +97,39 @@ namespace EOSAT1
         /// <summary>Test 8 only: stop delivering rows as if the feed was lost, so the data warning must appear.</summary>
         public bool SimulateDataLoss { get { return simulateDataLoss; } set { simulateDataLoss = value; } }
 
-        public override bool Held { get { return (userPaused || resumePending) && !simulateDataLoss; } }
+        /// <summary>Held = no new rows on purpose: the user paused, or a recording that does not loop has reached
+        /// its end. Neither is a data loss.</summary>
+        public override bool Held { get { return (userPaused || resumePending || atEnd) && !simulateDataLoss; } }
+
+        /// <summary>True once a non-looping replay has delivered its last row.</summary>
+        public bool AtEnd { get { return atEnd; } }
 
         public int RowCount { get { return jsonRows.Count; } }
 
         /// <summary>Index of the row delivered last (-1 before the first one).</summary>
         public int CurrentRow { get { return currentRow; } }
+
+        /// <summary>Simulator seconds between two rows of the file (from met_s of the first two rows; 1 if unknown).</summary>
+        public double SecondsPerRow
+        {
+            get
+            {
+                if (secondsPerRow > 0) return secondsPerRow;
+                secondsPerRow = 1.0;
+                if (jsonRows.Count >= 2)
+                {
+                    StateFrame a, b;
+                    string err;
+                    if (FrameParser.Parse(jsonRows[0], out a, out err) == ParseKind.State && FrameParser.Parse(jsonRows[1], out b, out err) == ParseKind.State)
+                    {
+                        double d = (b.SimTimeUtc - a.SimTimeUtc).TotalSeconds;
+                        if (d > 0.01) secondsPerRow = d;
+                    }
+                }
+                return secondsPerRow;
+            }
+        }
+        double secondsPerRow;
 
         /// <summary>Every row rebuilt as the JSON line the socket would carry (used by the LP tests).</summary>
         public IList<string> JsonRows { get { return jsonRows; } }
@@ -94,7 +141,7 @@ namespace EOSAT1
 
         public override string Description
         {
-            get { return "CSV replay (" + jsonRows.Count + " rows, " + framesPerSecond + " frames/s)"; }
+            get { return (label ?? "CSV replay") + " (" + jsonRows.Count + " rows, " + framesPerSecond + " frames/s)"; }
         }
 
         public override void Start()
@@ -175,7 +222,8 @@ namespace EOSAT1
                 }
                 else
                 {
-                    if (userPaused || simulateDataLoss || nextRow >= count)
+                    atEnd = nextRow >= count;
+                    if (userPaused || simulateDataLoss || atEnd)
                     {
                         Thread.Sleep(20);
                         continue;
@@ -212,7 +260,15 @@ namespace EOSAT1
             Put(o, "met_s", Num(idx, c, "met_s"));
             Put(o, "speed", Num(idx, c, "speed"));
 
+            Put(o, "tick", Num(idx, c, "tick"));
+
             Put(o, "orbit.pos_eci_km", Arr(idx, c, "orbit_pos_eci_km_", "xyz"));
+            Put(o, "orbit.vel_eci_km_s", Arr(idx, c, "orbit_vel_eci_km_s_", "xyz"));
+            Put(o, "orbit.lat_deg", Num(idx, c, "orbit_lat_deg"));
+            Put(o, "orbit.lon_deg", Num(idx, c, "orbit_lon_deg"));
+            Put(o, "orbit.alt_km", Num(idx, c, "orbit_alt_km"));
+            Put(o, "attitude.rate_body_deg_s", Arr(idx, c, "attitude_rate_body_deg_s_", "xyz"));
+            Put(o, "attitude.pointing", Str(idx, c, "attitude_pointing"));
             Put(o, "attitude.q_body_to_eci", Arr(idx, c, "attitude_q_body_to_eci_", "xyzw"));
             Put(o, "attitude.aocs_mode", Str(idx, c, "attitude_aocs_mode"));
             Put(o, "sun.dir_eci", Arr(idx, c, "sun_dir_eci_", "xyz"));
@@ -226,6 +282,13 @@ namespace EOSAT1
             Put(o, "deploy.wing_my.fraction", Num(idx, c, "deploy_wing_my_fraction"));
             Put(o, "deploy.sada_angle_deg", Num(idx, c, "deploy_sada_angle_deg"));
             Put(o, "deploy.antenna.state", Str(idx, c, "deploy_antenna_state"));
+            Put(o, "deploy.antenna.deployed", Bool(idx, c, "deploy_antenna_deployed"));
+            Put(o, "deploy.antenna.sensor", Str(idx, c, "deploy_antenna_sensor"));
+
+            Put(o, "mission.sc_mode", Str(idx, c, "mission_sc_mode"));
+            Put(o, "mission.phase", Str(idx, c, "mission_phase"));
+            Put(o, "mission.in_contact", Bool(idx, c, "mission_in_contact"));
+            Put(o, "mission.ground_station", Str(idx, c, "mission_ground_station"));
 
             return o.ToString(Newtonsoft.Json.Formatting.None);
         }

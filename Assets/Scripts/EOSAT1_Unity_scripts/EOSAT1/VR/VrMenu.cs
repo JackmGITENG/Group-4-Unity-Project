@@ -1,0 +1,544 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using TMPro;
+using UnityEngine;
+using UnityEngine.EventSystems;
+using UnityEngine.UI;
+
+namespace EOSAT1
+{
+    /// <summary>
+    /// The VR menu: four pages of large buttons.
+    ///
+    ///   Views   the five viewpoints, closer / further, move round the spacecraft, re-centre
+    ///   Time    pause, step, restart, speed, the timeline bar, back to live, recorded sessions
+    ///   Show    switch each extra on or off (axes, arrows, orbit line, panels, stars), or all at once
+    ///   Info    language, the controls page, the data link (address and port), the frame-rate test
+    ///
+    /// It only calls methods that already exist elsewhere (through VrInterface); it holds no state of its own
+    /// beyond which page is open. Texts come from Loc, so the whole menu switches language at once.
+    /// </summary>
+    public class VrMenu : MonoBehaviour
+    {
+        public const float Width = 1000f, Height = 760f;
+        const float Margin = 24f, PageY = 128f, PageW = Width - 2f * Margin, PageH = Height - PageY - Margin;
+
+        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink }
+
+        VrInterface ui;
+        Canvas canvas;
+        RectTransform focusFrame;
+        readonly Dictionary<Page, RectTransform> pages = new Dictionary<Page, RectTransform>();
+        readonly Dictionary<Page, GameObject> firstControl = new Dictionary<Page, GameObject>();
+        readonly VrButton[] tabs = new VrButton[4];
+        readonly List<Action> refreshers = new List<Action>();     // run every frame while open (cheap: text / colour)
+        readonly List<Action> relabelers = new List<Action>();     // run when the language changes
+        Page page = Page.Views;
+        float nextRefresh;
+
+        public Canvas Canvas { get { return canvas; } }
+        public bool IsOpen { get { return canvas != null && canvas.gameObject.activeSelf; } }
+        /// <summary>Name of the open page (for tests).</summary>
+        public string PageName { get { return page.ToString(); } }
+
+        public static VrMenu Create(VrInterface ui, Camera eventCamera)
+        {
+            Canvas c = VrUi.Panel("VR Menu", Width, Height, eventCamera);
+            var m = c.gameObject.AddComponent<VrMenu>();
+            m.ui = ui;
+            m.canvas = c;
+            m.Build();
+            return m;
+        }
+
+        // ------------------------------------------------------------------ open / close / pages
+
+        public void SetOpen(bool open)
+        {
+            canvas.gameObject.SetActive(open);
+            EventSystem es = EventSystem.current;
+            if (open) Show(TabOf(page));
+            else if (es != null) es.SetSelectedGameObject(null);
+        }
+
+        /// <summary>B button: from a sub-page back to its page, otherwise close the menu.</summary>
+        public void Back()
+        {
+            if (page == Page.Recordings) Show(Page.Time);
+            else if (page == Page.Help || page == Page.DataLink) Show(Page.Info);
+            else SetOpen(false);
+        }
+
+        void Show(Page p)
+        {
+            page = p;
+            foreach (KeyValuePair<Page, RectTransform> kv in pages) kv.Value.gameObject.SetActive(kv.Key == p);
+            for (int i = 0; i < tabs.Length; i++) tabs[i].SetActive((int)TabOf(p) == i);
+            if (p == Page.Recordings) FillRecordings();
+            RefreshNow();
+            GameObject first;
+            EventSystem es = EventSystem.current;
+            if (es != null && firstControl.TryGetValue(p, out first) && first != null) es.SetSelectedGameObject(first);
+        }
+
+        static Page TabOf(Page p)
+        {
+            if (p == Page.Recordings) return Page.Time;
+            if (p == Page.Help || p == Page.DataLink) return Page.Info;
+            return p;
+        }
+
+        /// <summary>Open a page by name (used by tests and by the Editor menu).</summary>
+        public void ShowPage(string name)
+        {
+            Page p;
+            if (Enum.TryParse(name, out p)) { if (!IsOpen) canvas.gameObject.SetActive(true); Show(p); }
+        }
+
+        // ------------------------------------------------------------------ building
+
+        void Build()
+        {
+            Transform t = canvas.transform;
+
+            // tabs across the top, close on the right
+            string[] tabKeys = { "tab_views", "tab_time", "tab_show", "tab_info" };
+            float tabW = 196f;
+            for (int i = 0; i < 4; i++)
+            {
+                Page target = (Page)i;
+                string key = tabKeys[i];
+                VrButton b = VrUi.Button(t, Margin + i * (tabW + VrUi.Gap), Margin, tabW, 88f, "", () => Show(target), VrUi.TitleText - 6f);
+                tabs[i] = b;
+                relabelers.Add(() => b.Label = Loc.T(key));
+            }
+            VrButton close = VrUi.Button(t, Width - Margin - 130f, Margin, 130f, 88f, "", () => SetOpen(false));
+            relabelers.Add(() => close.Label = Loc.T("close"));
+
+            BuildViews(NewPage(Page.Views));
+            BuildTime(NewPage(Page.Time));
+            BuildShow(NewPage(Page.Show));
+            BuildInfo(NewPage(Page.Info));
+            BuildRecordings(NewPage(Page.Recordings));
+            BuildHelp(NewPage(Page.Help));
+            BuildDataLink(NewPage(Page.DataLink));
+
+            focusFrame = VrUi.FocusFrame(t);
+            Relabel();
+            Loc.Changed += Relabel;
+        }
+
+        void OnDestroy() { Loc.Changed -= Relabel; }
+
+        RectTransform NewPage(Page p)
+        {
+            RectTransform rt = VrUi.Group(canvas.transform, "Page " + p, Margin, PageY, PageW, PageH);
+            pages[p] = rt;
+            return rt;
+        }
+
+        void Relabel()
+        {
+            foreach (Action a in relabelers) a();
+            RefreshNow();
+        }
+
+        VrButton Btn(RectTransform parent, float x, float y, float w, float h, string key, Action onClick, float textSize = VrUi.BodyText)
+        {
+            VrButton b = VrUi.Button(parent, x, y, w, h, "", () => { onClick(); RefreshNow(); }, textSize);
+            if (key != null) relabelers.Add(() => b.Label = Loc.T(key));
+            return b;
+        }
+
+        TextMeshProUGUI Txt(RectTransform parent, float x, float y, float w, float h, string key, float size, Color color,
+            TextAlignmentOptions align = TextAlignmentOptions.Left, bool bold = false)
+        {
+            TextMeshProUGUI t = VrUi.Text(parent, x, y, w, h, "", size, align, color, bold);
+            if (key != null) relabelers.Add(() => t.text = Loc.T(key));
+            return t;
+        }
+
+        // ------------------------------------------------------------------ Views
+
+        void BuildViews(RectTransform p)
+        {
+            float w = (PageW - 2f * VrUi.Gap) / 3f, h = 104f;
+            var viewButtons = new VrButton[5];
+            for (int i = 0; i < 5; i++)
+            {
+                int index = i;
+                viewButtons[i] = Btn(p, (i % 3) * (w + VrUi.Gap), (i / 3) * (h + VrUi.Gap), w, h, "view_" + i,
+                    () => { if (ui.cameraRig != null) ui.cameraRig.SetView(index); });
+            }
+            firstControl[Page.Views] = viewButtons[0].gameObject;
+            Btn(p, 2f * (w + VrUi.Gap), h + VrUi.Gap, w, h, "recentre", () => { if (ui.cameraRig != null) ui.cameraRig.Recentre(); });
+
+            TextMeshProUGUI hint = Txt(p, 0, 2f * (h + VrUi.Gap), PageW, 56f, null, VrUi.SmallText, VrUi.DimTextColor);
+
+            float y = 2f * (h + VrUi.Gap) + 64f;
+            Btn(p, 0, y, w, VrUi.ButtonHeight, "closer", () => { if (ui.cameraRig != null) ui.cameraRig.ChangeDistance(-0.3f); });
+            TextMeshProUGUI dist = Txt(p, w + VrUi.Gap, y, w, VrUi.ButtonHeight, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Center);
+            Btn(p, 2f * (w + VrUi.Gap), y, w, VrUi.ButtonHeight, "further", () => { if (ui.cameraRig != null) ui.cameraRig.ChangeDistance(0.3f); });
+
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            Txt(p, 0, y, PageW, 44f, "move_round", VrUi.SmallText, VrUi.DimTextColor);
+            y += 46f;
+            float w4 = (PageW - 3f * VrUi.Gap) / 4f;
+            Btn(p, 0, y, w4, VrUi.ButtonHeight, "move_left", () => Orbit(-1, 0));
+            Btn(p, w4 + VrUi.Gap, y, w4, VrUi.ButtonHeight, "move_right", () => Orbit(1, 0));
+            Btn(p, 2f * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, "move_up", () => Orbit(0, 1));
+            Btn(p, 3f * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, "move_down", () => Orbit(0, -1));
+
+            refreshers.Add(() =>
+            {
+                if (page != Page.Views || ui.cameraRig == null) return;
+                int current = ui.cameraRig.CurrentIndex;
+                for (int i = 0; i < 5; i++) viewButtons[i].SetActive(i == current);
+                hint.text = Loc.T("view_" + current + "_hint");
+                dist.text = Loc.T("distance", ui.cameraRig.distance);
+            });
+        }
+
+        void Orbit(int x, int y)
+        {
+            if (ui.cameraRig != null) ui.cameraRig.OrbitBy(x * ui.orbitStepDeg, y * ui.orbitStepUpDeg);
+        }
+
+        // ------------------------------------------------------------------ Time
+
+        Slider timeline;
+        bool settingSlider;
+
+        void BuildTime(RectTransform p)
+        {
+            PlaybackController pb = ui.playback;
+            TextMeshProUGUI state = Txt(p, 0, 0, PageW, 46f, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Left, true);
+            TextMeshProUGUI when = Txt(p, 0, 46f, PageW, 44f, null, VrUi.SmallText, VrUi.DimTextColor);
+
+            float y = 100f;
+            float w5 = (PageW - 4f * VrUi.Gap) / 5f;
+            Btn(p, 0, y, w5, VrUi.ButtonHeight, "restart", () => { if (pb != null) pb.Restart(); });
+            Btn(p, w5 + VrUi.Gap, y, w5, VrUi.ButtonHeight, "step_back", () => { if (pb != null) pb.Step(-1); });
+            VrButton pause = Btn(p, 2f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, null, () => { if (pb != null) pb.TogglePause(); });
+            firstControl[Page.Time] = pause.gameObject;
+            Btn(p, 3f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, "step_fwd", () => { if (pb != null) pb.Step(1); });
+            VrButton live = Btn(p, 4f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, null, () => { if (pb != null) pb.GoLive(); });
+
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            Btn(p, 0, y, w5, VrUi.ButtonHeight, "slower", () => { if (pb != null) pb.ChangeSpeed(-1); });
+            TextMeshProUGUI speed = Txt(p, w5 + VrUi.Gap, y, w5, VrUi.ButtonHeight, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Center);
+            Btn(p, 2f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, "faster", () => { if (pb != null) pb.ChangeSpeed(1); });
+            Btn(p, 3f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, "skip_back", () => Skip(-60.0));
+            Btn(p, 4f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, "skip_fwd", () => Skip(60.0));
+
+            y += VrUi.ButtonHeight + VrUi.Gap + 4f;
+            Txt(p, 0, y, PageW, 40f, "timeline", VrUi.SmallText, VrUi.DimTextColor);
+            y += 40f;
+            timeline = VrUi.Slider(p, 0, y, PageW, 84f, v => { if (!settingSlider && pb != null) pb.Seek01(v); });
+
+            y += 84f + VrUi.Gap;
+            float w3 = (PageW - 2f * VrUi.Gap) / 3f;
+            Btn(p, 0, y, w3, VrUi.ButtonHeight, "recordings", () => Show(Page.Recordings));
+            TextMeshProUGUI rec = Txt(p, w3 + VrUi.Gap, y, PageW - w3 - VrUi.Gap, VrUi.ButtonHeight, null, VrUi.SmallText, VrUi.DimTextColor);
+
+            refreshers.Add(() =>
+            {
+                if (page != Page.Time || pb == null) return;
+                bool file = pb.IsFileReplay;
+                string s = file ? Loc.T("file_replay") : pb.AtLive ? Loc.T("live_now") : Loc.T("reviewing");
+                if (pb.IsPaused) s += "   -   " + Loc.T("paused");
+                state.text = s;
+                state.color = pb.AtLive ? VrUi.GoodTextColor : pb.IsPaused ? VrUi.WarnTextColor : VrUi.TextColor;
+
+                StateFrame f = ui.viz.CurrentFrame;
+                when.text = f != null
+                    ? Loc.T("time_at", f.SimTimeUtc.ToString("HH:mm:ss", CultureInfo.InvariantCulture), VrUi.Clock(TimeSpan.FromSeconds(f.MetS)))
+                    : Loc.T("st_no_data");
+
+                pause.Label = pb.IsPaused ? Loc.T("play") : Loc.T("pause");
+                pause.SetActive(pb.IsPaused);
+                live.Label = pb.AtLive ? Loc.T("live") : Loc.T("go_live");
+                live.SetActive(pb.AtLive);
+                live.SetDisabled(file);
+                speed.text = Loc.T("speed", pb.Speed);
+
+                settingSlider = true;                 // showing the position must not count as the user dragging
+                timeline.SetValueWithoutNotify(pb.Position01);
+                settingSlider = false;
+
+                rec.text = ui.recorder != null && ui.viz.Source is TcpFrameSource && ui.recorder.FramesWritten > 0
+                    ? Loc.T("recording_to") + "\n" + Path.GetFileName(ui.recorder.CurrentFile)
+                    : "";
+            });
+        }
+
+        /// <summary>Skip by simulator seconds: converted to recorded points using the spacing of the data.</summary>
+        void Skip(double seconds)
+        {
+            PlaybackController pb = ui.playback;
+            if (pb == null) return;
+            pb.Step(pb.PointsForSeconds(seconds));
+        }
+
+        // ------------------------------------------------------------------ Show
+
+        void BuildShow(RectTransform p)
+        {
+            float w = (PageW - VrUi.Gap) / 2f, h = 86f, gap = 10f;
+            var items = new List<(string key, Func<bool> get, Action<bool> set)>
+            {
+                ("show_body_axes",  () => ui.ShowBodyAxes,    v => ui.ShowBodyAxes = v),
+                ("show_earth_axes", () => ui.ShowEarthAxes,   v => ui.ShowEarthAxes = v),
+                ("show_earth_vec",  () => ui.ShowEarthVector, v => ui.ShowEarthVector = v),
+                ("show_sun_vec",    () => ui.ShowSunVector,   v => ui.ShowSunVector = v),
+                ("show_labels",     () => ui.ShowLabels,      v => ui.ShowLabels = v),
+                ("show_orbit",      () => ui.ShowOrbit,       v => ui.SetShowOrbit(v)),
+                ("show_status",     () => ui.ShowStatus,      v => ui.SetShowStatus(v)),
+                ("show_plot",       () => ui.ShowPlot,        v => ui.SetShowPlot(v)),
+                ("show_stars",      () => ui.ShowStars,       v => ui.SetShowStars(v)),
+                ("show_track",      () => ui.ShowGroundTrack, v => ui.SetShowGroundTrack(v)),
+            };
+            var buttons = new VrButton[items.Count];
+            for (int i = 0; i < items.Count; i++)
+            {
+                var item = items[i];
+                buttons[i] = Btn(p, (i % 2) * (w + VrUi.Gap), (i / 2) * (h + gap), w, h, null, () => item.set(!item.get()));
+            }
+            firstControl[Page.Show] = buttons[0].gameObject;
+
+            float y = 5f * (h + gap) + 6f;
+            Btn(p, 0, y, w, VrUi.ButtonHeight, "hide_all", () => ui.SetAllExtras(false));
+            Btn(p, w + VrUi.Gap, y, w, VrUi.ButtonHeight, "show_all", () => ui.SetAllExtras(true));
+
+            refreshers.Add(() =>
+            {
+                if (page != Page.Show) return;
+                for (int i = 0; i < items.Count; i++)
+                {
+                    bool on = items[i].get();
+                    buttons[i].Label = Loc.T(items[i].key) + ":  " + Loc.T(on ? "on" : "off");
+                    buttons[i].SetActive(on);
+                }
+            });
+        }
+
+        // ------------------------------------------------------------------ Info
+
+        void BuildInfo(RectTransform p)
+        {
+            float w3 = (PageW - 2f * VrUi.Gap) / 3f;
+            Txt(p, 0, 0, w3, VrUi.ButtonHeight, "language", VrUi.BodyText, VrUi.TextColor);
+            VrButton en = VrUi.Button(p, w3 + VrUi.Gap, 0, w3, VrUi.ButtonHeight, "English", () => { Loc.SetFrench(false); RefreshNow(); });
+            VrButton fr = VrUi.Button(p, 2f * (w3 + VrUi.Gap), 0, w3, VrUi.ButtonHeight, "Français", () => { Loc.SetFrench(true); RefreshNow(); });
+            firstControl[Page.Info] = en.gameObject;
+
+            float y = VrUi.ButtonHeight + VrUi.Gap;
+            Btn(p, 0, y, w3, VrUi.ButtonHeight, "help", () => Show(Page.Help));
+            Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "data_link", () => Show(Page.DataLink));
+            VrButton perf = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => { if (ui.perf != null && !ui.perf.Running) ui.perf.StartRun(600f); });
+
+            y += VrUi.ButtonHeight + VrUi.Gap + 6f;
+            TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+
+            refreshers.Add(() =>
+            {
+                if (page != Page.Info) return;
+                en.SetActive(!Loc.French);
+                fr.SetActive(Loc.French);
+                PerfRecorder pr = ui.perf;
+                perf.Label = pr != null && pr.Running ? Loc.T("perf_running", pr.Elapsed, pr.Duration) : Loc.T("perf_start");
+                perf.SetActive(pr != null && pr.Running);
+
+                var sb = new System.Text.StringBuilder(300);
+                IFrameSource src = ui.viz.Source;
+                if (src != null)
+                    sb.AppendLine(Loc.T("dl_now", src.Description) + "  -  " + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected"));
+                sb.AppendLine(Loc.T("axes_named", AxisConvention.Name));
+                XrSession xr = XrSession.Instance;
+                if (xr != null) sb.AppendLine(xr.CurrentMode + ": " + xr.ModeNote);
+                if (pr != null && !pr.Running && !string.IsNullOrEmpty(pr.LastReport)) sb.AppendLine(Loc.T("perf_done"));
+                info.text = sb.ToString();
+            });
+        }
+
+        void BuildHelp(RectTransform p)
+        {
+            Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "help_text", 27f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            firstControl[Page.Help] = back.gameObject;
+        }
+
+        // ------------------------------------------------------------------ Recordings
+
+        readonly VrButton[] recordingButtons = new VrButton[4];
+        readonly string[] recordingPaths = new string[4];
+        TextMeshProUGUI recordingsNote;
+
+        void BuildRecordings(RectTransform p)
+        {
+            recordingsNote = Txt(p, 0, 0, PageW, 60f, null, VrUi.SmallText, VrUi.DimTextColor);
+            for (int i = 0; i < recordingButtons.Length; i++)
+            {
+                int index = i;
+                recordingButtons[i] = Btn(p, 0, 60f + i * (VrUi.ButtonHeight + 10f), PageW, VrUi.ButtonHeight, null, () =>
+                {
+                    if (recordingPaths[index] != null && ui.playback != null && ui.playback.OpenRecording(recordingPaths[index])) Show(Page.Time);
+                });
+            }
+            float y = PageH - VrUi.ButtonHeight;
+            VrButton back = Btn(p, 0, y, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Time));
+            Btn(p, 240f + VrUi.Gap, y, PageW - 240f - VrUi.Gap, VrUi.ButtonHeight, "back_to_source", () =>
+            {
+                if (ui.playback != null) ui.playback.BackToConfiguredSource();
+                Show(Page.Time);
+            });
+            firstControl[Page.Recordings] = back.gameObject;
+        }
+
+        void FillRecordings()
+        {
+            List<string> files = SessionRecorder.ListRecordings();
+            recordingsNote.text = files.Count == 0 ? Loc.T("no_recordings") : Loc.T("recordings");
+            for (int i = 0; i < recordingButtons.Length; i++)
+            {
+                bool has = i < files.Count;
+                recordingPaths[i] = has ? files[i] : null;
+                recordingButtons[i].gameObject.SetActive(has);
+                if (has) recordingButtons[i].Label = Path.GetFileNameWithoutExtension(files[i]);
+            }
+        }
+
+        // ------------------------------------------------------------------ Data link (address and port, G9)
+
+        string editHost = "", editPort = "";
+        bool editingPort;
+        bool wantTcp;
+        string linkMessage = "";
+
+        void BuildDataLink(RectTransform p)
+        {
+            VizController viz = ui.viz;
+            editHost = viz.host;
+            editPort = viz.port.ToString(CultureInfo.InvariantCulture);
+            wantTcp = viz.sourceKind == VizController.SourceKind.TcpSocket;
+
+            float leftW = 520f;
+            float half = (leftW - VrUi.Gap) / 2f;
+            VrButton live = Btn(p, 0, 0, half, 88f, "dl_live", () => wantTcp = true);
+            VrButton sample = Btn(p, half + VrUi.Gap, 0, half, 88f, "dl_sample", () => wantTcp = false);
+            firstControl[Page.DataLink] = live.gameObject;
+
+            VrButton host = Btn(p, 0, 100f, leftW, 88f, null, () => editingPort = false);
+            VrButton port = Btn(p, 0, 198f, leftW, 88f, null, () => editingPort = true);
+            Btn(p, 0, 300f, leftW, VrUi.ButtonHeight, "dl_connect", Connect);
+            TextMeshProUGUI msg = Txt(p, 0, 300f + VrUi.ButtonHeight + 8f, leftW, 110f, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+
+            // number pad: big keys, no keyboard needed in the headset
+            float kx = leftW + 30f, kw = (PageW - kx - 2f * 10f) / 3f, kh = 100f;
+            string[] keys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0" };
+            for (int i = 0; i < keys.Length; i++)
+            {
+                string k = keys[i];
+                VrUi.Button(p, kx + (i % 3) * (kw + 10f), (i / 3) * (kh + 10f), kw, kh, k, () => { Type(k); RefreshNow(); }, VrUi.TitleText);
+            }
+            Btn(p, kx + 2f * (kw + 10f), 3f * (kh + 10f), kw, kh, "dl_delete", () => Type(null), VrUi.SmallText);
+            Btn(p, kx, 4f * (kh + 10f), PageW - kx, 88f, "dl_clear", () => { if (editingPort) editPort = ""; else editHost = ""; });
+
+            refreshers.Add(() =>
+            {
+                if (page != Page.DataLink) return;
+                live.SetActive(wantTcp);
+                sample.SetActive(!wantTcp);
+                host.Label = Loc.T("dl_host") + ":  " + editHost + (!editingPort ? " _" : "");
+                port.Label = Loc.T("dl_port") + ":  " + editPort + (editingPort ? " _" : "");
+                host.SetActive(!editingPort);
+                port.SetActive(editingPort);
+                host.SetDisabled(!wantTcp);
+                port.SetDisabled(!wantTcp);
+                IFrameSource src = viz.Source;
+                msg.text = (src != null ? Loc.T("dl_now", src.Description) + "\n" + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected") + "\n" : "") + linkMessage;
+            });
+        }
+
+        void Type(string key)
+        {
+            linkMessage = "";
+            string s = editingPort ? editPort : editHost;
+            if (key == null) { if (s.Length > 0) s = s.Substring(0, s.Length - 1); }
+            else if (editingPort) { if (key != "." && s.Length < 5) s += key; }
+            else if (s.Length < 15) s += key;
+            if (editingPort) editPort = s; else editHost = s;
+        }
+
+        void Connect()
+        {
+            VizController viz = ui.viz;
+            AppSettings st = AppSettings.Current;
+            if (wantTcp)
+            {
+                int port;
+                System.Net.IPAddress ip;
+                bool ok = int.TryParse(editPort, NumberStyles.None, CultureInfo.InvariantCulture, out port) && port > 0 && port < 65536
+                    && editHost.Split('.').Length == 4 && System.Net.IPAddress.TryParse(editHost, out ip);
+                if (!ok) { linkMessage = Loc.T("dl_bad"); return; }
+                viz.sourceKind = VizController.SourceKind.TcpSocket;
+                viz.host = editHost;
+                viz.port = port;
+                st.source = "tcp";
+                st.host = editHost;
+                st.port = port;
+            }
+            else
+            {
+                viz.sourceKind = VizController.SourceKind.CsvFile;
+                st.source = "csv";
+            }
+            IFrameSource src = viz.MakeConfiguredSource();
+            if (src == null) { linkMessage = Loc.T("dl_bad"); return; }
+            viz.UseSource(src);
+            linkMessage = st.Save() ? Loc.T("dl_saved") : "";
+        }
+
+        // ------------------------------------------------------------------ every frame
+
+        void RefreshNow()
+        {
+            nextRefresh = 0f;
+        }
+
+        void LateUpdate()
+        {
+            if (!IsOpen) return;
+
+            // texts and colours that follow the app's state: 10 times a second is plenty
+            if (Time.unscaledTime >= nextRefresh)
+            {
+                nextRefresh = Time.unscaledTime + 0.1f;
+                foreach (Action a in refreshers) a();
+            }
+
+            // the highlight frame follows the control selected with the stick
+            EventSystem es = EventSystem.current;
+            GameObject sel = es != null ? es.currentSelectedGameObject : null;
+            bool mine = sel != null && sel.activeInHierarchy && sel.transform.IsChildOf(canvas.transform);
+            focusFrame.gameObject.SetActive(mine);
+            if (mine)
+            {
+                var rt = (RectTransform)sel.transform;
+                if (focusFrame.parent != rt) focusFrame.SetParent(rt, false);
+                focusFrame.anchorMin = Vector2.zero;
+                focusFrame.anchorMax = Vector2.one;
+                focusFrame.offsetMin = new Vector2(-7f, -7f);
+                focusFrame.offsetMax = new Vector2(7f, 7f);
+                focusFrame.SetAsLastSibling();
+            }
+            else if (focusFrame.parent != canvas.transform)
+            {
+                focusFrame.SetParent(canvas.transform, false);
+            }
+        }
+    }
+}

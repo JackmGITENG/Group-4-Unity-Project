@@ -36,6 +36,16 @@ namespace EOSAT1
         long lastBadCount;
         double lastBadChange = -1e9;
 
+        /// <summary>Start again from "waiting for data" (the data source was changed).</summary>
+        public void Reset()
+        {
+            lastBadCount = 0;
+            lastBadChange = -1e9;
+            StatusWord = 0;
+            Level = HealthLevel.WaitingForData;
+            Message = "Connected, waiting for the first frame";
+        }
+
         public void Update(IFrameSource src)
         {
             double since = src.SecondsSinceLastFrame;

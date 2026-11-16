@@ -38,6 +38,10 @@ namespace EOSAT1
         readonly GameObject[] layers = new GameObject[3];
         readonly List<Vector3> verts = new List<Vector3>();
         readonly List<int> tris = new List<int>();
+        readonly WorldLabel[] labels = new WorldLabel[3];
+        Transform labelRoot;
+        [Tooltip("Letters at the positive ends of the axes.")]
+        public bool showLabels = true;
 
         void Start()
         {
@@ -52,6 +56,16 @@ namespace EOSAT1
             layers[0] = MakeLayer("Earth X (Greenwich)", XColor, out meshes[0]);
             layers[1] = MakeLayer("Earth Y (90 E)", YColor, out meshes[1]);
             layers[2] = MakeLayer("Earth Z (poles)", ZColor, out meshes[2]);
+
+            // letters at the positive ends (X = Greenwich, Y = 90 E, Z = North Pole), same apparent size near and far
+            labelRoot = new GameObject("EarthAxesLabels").transform;
+            string[] names = { "X", "Y", "Z" };
+            Color[] colors = { XColor, YColor, ZColor };
+            for (int i = 0; i < 3; i++)
+            {
+                labels[i] = SceneKit.Label(labelRoot, names[i], colors[i], 0.03f);
+                labels[i].constantApparentSize = true;
+            }
         }
 
         GameObject MakeLayer(string name, Color color, out Mesh mesh)
@@ -61,12 +75,7 @@ namespace EOSAT1
             mesh.MarkDynamic();
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
-            if (sh == null) sh = Shader.Find("Unlit/Color");
-            var m = new Material(sh);
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", color);
-            mr.sharedMaterial = m;
+            mr.sharedMaterial = SceneKit.Unlit(color);
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
             return go;
@@ -76,6 +85,7 @@ namespace EOSAT1
         {
             if (meshes[0] == null) return;
             for (int i = 0; i < 3; i++) layers[i].SetActive(visible);
+            if (labelRoot != null) labelRoot.gameObject.SetActive(visible && showLabels);
             if (!visible) return;
 
             Transform e = viz.earth;
@@ -87,7 +97,10 @@ namespace EOSAT1
             // EarthMesh axes: local +X = Greenwich, local +Y = North Pole, local +Z = 90 E
             Vector3[] dirs = { e.rotation * Vector3.right, e.rotation * Vector3.forward, e.rotation * Vector3.up };
             for (int i = 0; i < 3; i++)
+            {
                 BuildLine(meshes[i], e.position - dirs[i] * reach, e.position + dirs[i] * reach, camPos, tanHalf);
+                if (labels[i] != null) labels[i].transform.position = e.position + dirs[i] * (reach * 1.03f);
+            }
         }
 
         void BuildLine(Mesh mesh, Vector3 a, Vector3 b, Vector3 camPos, float tanHalf)
@@ -130,6 +143,7 @@ namespace EOSAT1
                 if (layers[i] != null) Destroy(layers[i]);
                 if (meshes[i] != null) Destroy(meshes[i]);
             }
+            if (labelRoot != null) Destroy(labelRoot.gameObject);
         }
     }
 }

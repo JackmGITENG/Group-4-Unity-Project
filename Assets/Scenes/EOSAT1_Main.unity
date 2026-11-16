@@ -184,6 +184,7 @@ MonoBehaviour:
   halfLengthMeters: 0.5
   widthMeters: 0.004
   visible: 1
+  showLabels: 1
 --- !u!4 &179023975
 Transform:
   m_ObjectHideFlags: 0
@@ -527,6 +528,7 @@ MonoBehaviour:
   reachInRadii: 1.5
   lineWidthDeg: 0.15
   visible: 1
+  showLabels: 1
 --- !u!4 &524701671
 Transform:
   m_ObjectHideFlags: 0
@@ -578,8 +580,6 @@ MonoBehaviour:
   panelHeight: 0.45
   angleDeg: 15
   turnTowardViewer: 1
-  placeholderDeployedAngleDeg: 130
-  websiteUrl: 
 --- !u!4 &580183336
 Transform:
   m_ObjectHideFlags: 0
@@ -845,6 +845,56 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 50578628ae2a9d7449e5f5816bcdf72a, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.ParserSmokeTest
+--- !u!1 &820192315
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 820192317}
+  - component: {fileID: 820192316}
+  m_Layer: 0
+  m_Name: ReferenceVectors
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &820192316
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 820192315}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c97a63f140bd80c4f86ebf500eff9e55, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.ReferenceVectors
+  viz: {fileID: 965470208}
+  lengthMeters: 0.75
+  widthMeters: 0.006
+  showEarthVector: 1
+  showSunVector: 1
+  showLabels: 1
+--- !u!4 &820192317
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 820192315}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &823358749 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 8fa6ebf4441da494ba57a5df7f2ec196, type: 3}
@@ -1125,6 +1175,7 @@ GameObject:
   - component: {fileID: 965470207}
   - component: {fileID: 965470208}
   - component: {fileID: 965470209}
+  - component: {fileID: 965470210}
   m_Layer: 0
   m_Name: Controller
   m_TagString: Untagged
@@ -1197,6 +1248,21 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.PlaybackController
   viz: {fileID: 965470208}
   showDesktopControls: 1
+  liveMemoryFrames: 21600
+--- !u!114 &965470210
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 965470206}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 732b7b6c03d727c44b9ceb76d83561f8, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.SessionRecorder
+  viz: {fileID: 965470208}
+  recordLiveSessions: 1
 --- !u!1 &1093870085 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e8b7c033640226e44896c684cc29250a, type: 3}
@@ -1690,6 +1756,7 @@ GameObject:
   - component: {fileID: 1662856361}
   - component: {fileID: 1662856360}
   - component: {fileID: 1662856359}
+  - component: {fileID: 1662856362}
   m_Layer: 0
   m_Name: XR
   m_TagString: Untagged
@@ -1742,6 +1809,30 @@ Transform:
   m_Children: []
   m_Father: {fileID: 0}
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &1662856362
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1662856358}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 10fb98beab8086e4e9ee2bd813664e54, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.VrInterface
+  viz: {fileID: 0}
+  cameraRig: {fileID: 0}
+  playback: {fileID: 0}
+  bodyAxes: {fileID: 0}
+  earthAxes: {fileID: 0}
+  referenceVectors: {fileID: 0}
+  orbitPath: {fileID: 0}
+  perf: {fileID: 0}
+  recorder: {fileID: 0}
+  orbitStepDeg: 30
+  orbitStepUpDeg: 20
+  zoomSpeed: 1
 --- !u!1001 &1746340709
 PrefabInstance:
   m_ObjectHideFlags: 0
@@ -1971,3 +2062,4 @@ SceneRoots:
   - {fileID: 524701671}
   - {fileID: 1904695205}
   - {fileID: 1662856361}
+  - {fileID: 820192317}

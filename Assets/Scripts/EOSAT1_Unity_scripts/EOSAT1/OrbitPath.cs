@@ -105,12 +105,7 @@ namespace EOSAT1
 
         static Material MakeMaterial(Color c)
         {
-            Shader sh = Shader.Find("Universal Render Pipeline/Unlit");
-            if (sh == null) sh = Shader.Find("Unlit/Color");
-            var m = new Material(sh);
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", c);
-            if (m.HasProperty("_Color")) m.SetColor("_Color", c);
-            return m;
+            return SceneKit.Unlit(c);   // copy of a material asset, so the shader is present in a build
         }
 
         void LateUpdate()   // after VizController has placed the Earth and the camera this frame

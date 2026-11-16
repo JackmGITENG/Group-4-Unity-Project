@@ -41,7 +41,23 @@ namespace EOSAT1
         double segDuration = 1.0;
         double lastArrival;
 
+        /// <summary>Forget everything (used when the data source is changed or a replay jumps).</summary>
+        public void Reset()
+        {
+            Latest = null;
+            SnapCount = 0;
+            DuplicateCount = 0;
+            segDuration = 1.0;
+        }
+
         public void Push(StateFrame f)
+        {
+            Push(f, f.ReceivedAtRealtime);
+        }
+
+        /// <summary>Push a frame as if it arrived at the given time (used when a recording is played back
+        /// from memory: its frames keep their original arrival times).</summary>
+        public void Push(StateFrame f, double arrivalTime)
         {
             if (Latest != null && f.SimTimeUtc == Latest.SimTimeUtc)
             {
@@ -50,7 +66,7 @@ namespace EOSAT1
             }
 
             ScenePose target = ToPose(f);
-            double t = f.ReceivedAtRealtime;
+            double t = arrivalTime;
 
             bool snap = Latest == null
                 || f.SimTimeUtc < Latest.SimTimeUtc

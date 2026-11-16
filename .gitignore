@@ -44,3 +44,6 @@ vr_logs/
 # Unity scene-recovery backups (created after a crash; safe to delete)
 /[Aa]ssets/_Recovery/
 /[Aa]ssets/_Recovery.meta
+
+# Per-machine runtime settings written by the app (host, port, language)
+/eosat1_settings.json

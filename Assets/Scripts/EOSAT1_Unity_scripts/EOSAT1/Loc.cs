@@ -1,0 +1,228 @@
+using System;
+using System.Collections.Generic;
+
+namespace EOSAT1
+{
+    /// <summary>
+    /// English / French text for the VR interface (N1). One table: key -> { English, French }.
+    /// Loc.T("key") returns the text in the current language; Loc.Changed tells the panels to refresh.
+    /// The French is a first draft for Jack to review. Data values from the simulator (mode names such as
+    /// NOMINAL or SAFE) are shown as received and are not translated.
+    /// </summary>
+    public static class Loc
+    {
+        public static bool French { get; private set; }
+        public static event Action Changed;
+
+        public static void SetFrench(bool french)
+        {
+            if (French == french) return;
+            French = french;
+            AppSettings.Current.language = french ? "fr" : "en";
+            AppSettings.Current.Save();
+            if (Changed != null) Changed();
+        }
+
+        /// <summary>Take the language from the saved settings (called once when the interface starts).</summary>
+        public static void LoadFromSettings()
+        {
+            French = AppSettings.Current.language == "fr";
+        }
+
+        public static string T(string key)
+        {
+            string[] v;
+            if (Table.TryGetValue(key, out v)) return French ? v[1] : v[0];
+            return key;
+        }
+
+        public static string T(string key, params object[] args)
+        {
+            return string.Format(System.Globalization.CultureInfo.InvariantCulture, T(key), args);
+        }
+
+        /// <summary>All keys (used by the tests to check that every text has both languages).</summary>
+        public static IEnumerable<string> Keys { get { return Table.Keys; } }
+        public static string English(string key) { return Table[key][0]; }
+        public static string FrenchText(string key) { return Table[key][1]; }
+
+        static readonly Dictionary<string, string[]> Table = new Dictionary<string, string[]>
+        {
+            // ---- tabs and general
+            { "tab_views",   new[] { "Views", "Vues" } },
+            { "tab_time",    new[] { "Time", "Temps" } },
+            { "tab_show",    new[] { "Show", "Afficher" } },
+            { "tab_info",    new[] { "Info", "Info" } },
+            { "close",       new[] { "Close", "Fermer" } },
+            { "back",        new[] { "Back", "Retour" } },
+            { "on",          new[] { "ON", "OUI" } },
+            { "off",         new[] { "OFF", "NON" } },
+            { "title",       new[] { "EOSAT-1", "EOSAT-1" } },
+
+            // ---- views
+            { "view_0",      new[] { "Earth behind", "Terre derrière" } },
+            { "view_1",      new[] { "Towards space", "Vers l'espace" } },
+            { "view_2",      new[] { "Fixed to spacecraft", "Lié au satellite" } },
+            { "view_3",      new[] { "Free move", "Déplacement libre" } },
+            { "view_4",      new[] { "Towards the Sun", "Vers le Soleil" } },
+            { "view_0_hint", new[] { "Looking through the spacecraft to the Earth", "On regarde la Terre à travers le satellite" } },
+            { "view_1_hint", new[] { "The opposite way: from the Earth side, out to space", "À l'opposé : depuis le côté Terre, vers l'espace" } },
+            { "view_2_hint", new[] { "You turn with the spacecraft; the surroundings turn", "Vous tournez avec le satellite; le décor tourne" } },
+            { "view_3_hint", new[] { "Move round the spacecraft with the left stick", "Tournez autour du satellite avec le manche gauche" } },
+            { "view_4_hint", new[] { "Looking past the spacecraft to the Sun", "On regarde le Soleil au-delà du satellite" } },
+            { "closer",      new[] { "Closer", "Plus près" } },
+            { "further",     new[] { "Further", "Plus loin" } },
+            { "distance",    new[] { "Distance {0:0.0} m", "Distance {0:0.0} m" } },
+            { "recentre",    new[] { "Re-centre", "Recentrer" } },
+            { "move_left",   new[] { "Left", "Gauche" } },
+            { "move_right",  new[] { "Right", "Droite" } },
+            { "move_up",     new[] { "Up", "Haut" } },
+            { "move_down",   new[] { "Down", "Bas" } },
+            { "move_round",  new[] { "Move round the spacecraft", "Tourner autour du satellite" } },
+
+            // ---- time
+            { "pause",       new[] { "Pause", "Pause" } },
+            { "play",        new[] { "Play", "Lecture" } },
+            { "restart",     new[] { "Restart", "Début" } },
+            { "step_back",   new[] { "Back", "Reculer" } },
+            { "step_fwd",    new[] { "Forward", "Avancer" } },
+            { "skip_back",   new[] { "Back 1 min", "-1 min" } },
+            { "skip_fwd",    new[] { "Forward 1 min", "+1 min" } },
+            { "slower",      new[] { "Slower", "Ralentir" } },
+            { "faster",      new[] { "Faster", "Accélérer" } },
+            { "speed",       new[] { "Speed x{0:0.##}", "Vitesse x{0:0.##}" } },
+            { "live",        new[] { "LIVE", "DIRECT" } },
+            { "go_live",     new[] { "Go to live", "Retour au direct" } },
+            { "live_now",    new[] { "Showing live data", "Données en direct" } },
+            { "reviewing",   new[] { "Reviewing an earlier moment", "Relecture d'un moment antérieur" } },
+            { "file_replay", new[] { "Replaying a recording", "Lecture d'un enregistrement" } },
+            { "paused",      new[] { "PAUSED", "EN PAUSE" } },
+            { "timeline",    new[] { "Timeline (drag, or stick left / right)", "Ligne du temps (glisser, ou manche gauche / droite)" } },
+            { "recordings",  new[] { "Recordings", "Enregistrements" } },
+            { "no_recordings", new[] { "No recorded sessions yet. A live session is recorded automatically.", "Aucune session enregistrée. Une session en direct est enregistrée automatiquement." } },
+            { "back_to_source", new[] { "Back to the data source", "Retour à la source de données" } },
+            { "recording_to", new[] { "Recording this session", "Session en cours d'enregistrement" } },
+            { "time_at",     new[] { "{0} UTC   T+{1}", "{0} UTC   T+{1}" } },
+            { "marker_antenna", new[] { "Antenna out", "Antenne sortie" } },
+            { "marker_wing", new[] { "Wing out", "Panneau déployé" } },
+            { "marker_ecl_in", new[] { "Eclipse starts", "Début d'éclipse" } },
+            { "marker_ecl_out", new[] { "Eclipse ends", "Fin d'éclipse" } },
+            { "next_event",  new[] { "Next event", "Événement suivant" } },
+            { "prev_event",  new[] { "Previous event", "Événement précédent" } },
+
+            // ---- show / hide
+            { "show_body_axes",  new[] { "Spacecraft axes", "Axes du satellite" } },
+            { "show_earth_axes", new[] { "Earth axes", "Axes de la Terre" } },
+            { "show_earth_vec",  new[] { "Arrow to Earth", "Flèche vers la Terre" } },
+            { "show_sun_vec",    new[] { "Arrow to Sun", "Flèche vers le Soleil" } },
+            { "show_orbit",      new[] { "Orbit line", "Ligne d'orbite" } },
+            { "show_status",     new[] { "Status panel", "Panneau d'état" } },
+            { "show_plot",       new[] { "Spin-rate plot", "Graphique de rotation" } },
+            { "show_track",      new[] { "Ground track", "Trace au sol" } },
+            { "show_labels",     new[] { "Labels", "Étiquettes" } },
+            { "show_stars",      new[] { "Stars", "Étoiles" } },
+            { "hide_all",        new[] { "Hide all extras", "Tout masquer" } },
+            { "show_all",        new[] { "Show all", "Tout afficher" } },
+            { "track_waiting",   new[] { "Ground track: waiting for the client's link", "Trace au sol : en attente du lien du client" } },
+            { "track_ready",     new[] { "Ground track link is set", "Lien de la trace au sol défini" } },
+
+            // ---- status panel
+            { "status",      new[] { "Status", "État" } },
+            { "st_position", new[] { "Over the Earth", "Au-dessus de la Terre" } },
+            { "st_lat",      new[] { "Lat", "Lat" } },
+            { "st_lon",      new[] { "Lon", "Lon" } },
+            { "st_alt",      new[] { "Alt", "Alt" } },
+            { "st_sunlight", new[] { "Sunlight", "Éclairage" } },
+            { "st_in_sun",   new[] { "IN SUNLIGHT", "AU SOLEIL" } },
+            { "st_eclipse",  new[] { "IN ECLIPSE", "EN ÉCLIPSE" } },
+            { "st_penumbra", new[] { "PARTIAL SHADOW", "PÉNOMBRE" } },
+            { "st_ecl_for",  new[] { "for {0}", "depuis {0}" } },
+            { "st_wing_a",   new[] { "Solar wing +Y", "Panneau solaire +Y" } },
+            { "st_wing_b",   new[] { "Solar wing -Y", "Panneau solaire -Y" } },
+            { "st_deployed_pct", new[] { "{0:0} % deployed", "déployé à {0:0} %" } },
+            { "st_antenna",  new[] { "Antenna", "Antenne" } },
+            { "st_ant_out",  new[] { "DEPLOYED", "DÉPLOYÉE" } },
+            { "st_ant_in",   new[] { "NOT DEPLOYED", "NON DÉPLOYÉE" } },
+            { "st_ant_jam",  new[] { "JAMMED - not deployed", "BLOQUÉE - non déployée" } },
+            { "st_aocs",     new[] { "Attitude mode", "Mode d'attitude" } },
+            { "st_mission",  new[] { "Mission mode", "Mode de mission" } },
+            { "st_contact",  new[] { "Ground contact", "Contact sol" } },
+            { "st_no_contact", new[] { "none", "aucun" } },
+            { "st_no_data",  new[] { "no data yet", "pas encore de données" } },
+            { "st_not_sent", new[] { "not in the data", "absent des données" } },
+            { "warn_data",   new[] { "DATA WARNING", "ALERTE DONNÉES" } },
+            { "warn_stale",  new[] { "No new data for {0:0} s. The display may be out of date.", "Aucune nouvelle donnée depuis {0:0} s. L'affichage peut être périmé." } },
+            { "warn_disconnected", new[] { "No connection to the data source.", "Aucune connexion à la source de données." } },
+            { "warn_bad",    new[] { "Unreadable data is being skipped.", "Des données illisibles sont ignorées." } },
+            { "warn_waiting", new[] { "Connected. Waiting for the first data.", "Connecté. En attente des premières données." } },
+            { "warn_jam",    new[] { "ANTENNA JAMMED", "ANTENNE BLOQUÉE" } },
+
+            // ---- plot
+            { "plot_title",  new[] { "Spin rate (deg/s)", "Vitesse de rotation (deg/s)" } },
+            { "plot_about",  new[] { "about {0}", "autour de {0}" } },
+            { "plot_total",  new[] { "total", "total" } },
+            { "plot_window", new[] { "last {0:0} s of data", "{0:0} dernières secondes" } },
+            { "plot_none",   new[] { "The data has no spin rate.", "Les données n'ont pas de vitesse de rotation." } },
+
+            // ---- reference vectors
+            { "vec_earth",   new[] { "Earth", "Terre" } },
+            { "vec_sun",     new[] { "Sun", "Soleil" } },
+
+            // ---- info page
+            { "language",    new[] { "Language", "Langue" } },
+            { "help",        new[] { "Controls", "Commandes" } },
+            { "data_link",   new[] { "Data link", "Lien de données" } },
+            { "performance", new[] { "Frame-rate test", "Test de fluidité" } },
+            { "perf_start",  new[] { "Start 10-minute test", "Lancer le test de 10 min" } },
+            { "perf_running", new[] { "Test running: {0:0} / {1:0} s", "Test en cours : {0:0} / {1:0} s" } },
+            { "perf_done",   new[] { "Test finished. Report saved in vr_logs.", "Test terminé. Rapport enregistré dans vr_logs." } },
+            { "axes_named",  new[] { "Spacecraft axes named as: {0}", "Axes du satellite nommés selon : {0}" } },
+            { "help_text",   new[] {
+                "LEFT controller\n" +
+                "  Menu button or Y: open / close this menu\n" +
+                "  Stick: move round the spacecraft\n" +
+                "  X: hide / show the arrows and axes\n" +
+                "  Grip: one step back in time\n" +
+                "RIGHT controller\n" +
+                "  Stick left / right: previous / next view\n" +
+                "  Stick up / down: closer / further\n" +
+                "  Press the stick: re-centre the view\n" +
+                "  A: pause / play     B: back to live\n" +
+                "  Grip: one step forward in time\n" +
+                "IN THE MENU\n" +
+                "  Either stick moves the highlight, A or trigger selects, B goes back.\n" +
+                "  You can also point with the right controller and pull the trigger.",
+                "Manette GAUCHE\n" +
+                "  Bouton Menu ou Y : ouvrir / fermer ce menu\n" +
+                "  Manche : tourner autour du satellite\n" +
+                "  X : masquer / afficher les flèches et les axes\n" +
+                "  Gâchette latérale : reculer d'un pas dans le temps\n" +
+                "Manette DROITE\n" +
+                "  Manche gauche / droite : vue précédente / suivante\n" +
+                "  Manche haut / bas : plus près / plus loin\n" +
+                "  Appui sur le manche : recentrer la vue\n" +
+                "  A : pause / lecture     B : retour au direct\n" +
+                "  Gâchette latérale : avancer d'un pas dans le temps\n" +
+                "DANS LE MENU\n" +
+                "  Un manche déplace la sélection, A ou la gâchette valide, B revient en arrière.\n" +
+                "  On peut aussi pointer avec la manette droite et appuyer sur la gâchette." } },
+
+            // ---- data link page
+            { "dl_source",   new[] { "Source", "Source" } },
+            { "dl_live",     new[] { "Live (TCP)", "Direct (TCP)" } },
+            { "dl_sample",   new[] { "Sample file", "Fichier d'exemple" } },
+            { "dl_host",     new[] { "Address", "Adresse" } },
+            { "dl_port",     new[] { "Port", "Port" } },
+            { "dl_connect",  new[] { "Connect", "Connecter" } },
+            { "dl_now",      new[] { "Now: {0}", "Actuel : {0}" } },
+            { "dl_connected", new[] { "connected", "connecté" } },
+            { "dl_not_connected", new[] { "NOT connected", "NON connecté" } },
+            { "dl_edit_host", new[] { "Edit address", "Modifier l'adresse" } },
+            { "dl_edit_port", new[] { "Edit port", "Modifier le port" } },
+            { "dl_saved",    new[] { "Saved. It will be used next time too.", "Enregistré. Sera réutilisé la prochaine fois." } },
+            { "dl_bad",      new[] { "That address or port is not valid.", "Adresse ou port non valide." } },
+            { "dl_delete",   new[] { "Delete", "Effacer" } },
+            { "dl_clear",    new[] { "Clear", "Vider" } },
+        };
+    }
+}

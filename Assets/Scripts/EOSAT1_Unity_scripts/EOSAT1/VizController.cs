@@ -129,8 +129,52 @@ namespace EOSAT1
         public IList<HealthEvent> HealthTransitions { get { return healthTransitions; } }
         public string EventLogPath { get { return eventLogPath; } }
         public bool IsFrozen { get { return frozen != null; } }
-        /// <summary>The frame on screen right now (the frozen one, or the newest live one). Null before the first frame.</summary>
-        public StateFrame CurrentFrame { get { return frozen != null ? frozen : buffer.Latest; } }
+        /// <summary>The frame on screen right now (the frozen one, the reviewed one, or the newest live one). Null before the first frame.</summary>
+        public StateFrame CurrentFrame { get { return frozen != null ? frozen : ShownBuffer.Latest; } }
+
+        /// <summary>Raised on the main thread for every frame taken from the data source, in order.</summary>
+        public event System.Action<StateFrame> FrameReceived;
+        /// <summary>Raised at the end of ApplyFrame: this frame and pose are now on screen. Things drawn from the
+        /// data (reference vectors, status text) update here, so they are exactly in step with the spacecraft.</summary>
+        public event System.Action<StateFrame, ScenePose> PoseApplied;
+        /// <summary>Raised after the data source has been replaced (UseSource).</summary>
+        public event System.Action SourceChanged;
+
+        FrameBuffer reviewBuffer;
+        FrameBuffer ShownBuffer { get { return reviewBuffer != null ? reviewBuffer : buffer; } }
+
+        /// <summary>
+        /// Show frames from another buffer instead of the live one (PlaybackController uses this to review
+        /// earlier moments of a live session). The live data keeps arriving and keeps being checked meanwhile.
+        /// Pass null to show live data again.
+        /// </summary>
+        public void SetReviewBuffer(FrameBuffer b) { reviewBuffer = b; }
+        public bool IsReviewing { get { return reviewBuffer != null; } }
+
+        /// <summary>Stop the current data source and start this one (change of host / port, or opening a recording).</summary>
+        public void UseSource(IFrameSource newSource)
+        {
+            if (newSource == null) return;
+            if (source != null) source.Dispose();
+            source = newSource;
+            buffer.Reset();
+            health.Reset();
+            lastLevel = HealthLevel.WaitingForData;
+            reviewBuffer = null;
+            frozen = null;
+            havePose = false;
+            source.Start();
+            LogNote("data source: " + source.Description);
+            if (SourceChanged != null) SourceChanged();
+        }
+
+        /// <summary>A new source of the configured kind (CSV file from the scene, or TCP with the given host and port).</summary>
+        public IFrameSource MakeConfiguredSource()
+        {
+            if (sourceKind == SourceKind.CsvFile)
+                return csvFile != null ? new CsvFrameSource(csvFile.text, csvFramesPerSecond, true) : null;
+            return new TcpFrameSource(host, port);
+        }
 
         void Start()
         {
@@ -208,19 +252,19 @@ namespace EOSAT1
                 clipCam.farClipPlane = Mathf.Max(1000f, 4f * earthRadiusKm * kmToUnits);   // orbits up to ~12,000 km altitude
             }
 
-            if (sourceKind == SourceKind.CsvFile)
+            // Settings saved from an earlier run (or given on the command line) replace the Inspector values,
+            // so the host, port and source can be changed without rebuilding (G9).
+            AppSettings st = AppSettings.Current;
+            if (st.HasSource) sourceKind = st.UseTcp ? SourceKind.TcpSocket : SourceKind.CsvFile;
+            if (!string.IsNullOrEmpty(st.host)) host = st.host;
+            if (st.port > 0) port = st.port;
+
+            source = MakeConfiguredSource();
+            if (source == null)
             {
-                if (csvFile == null)
-                {
-                    Debug.LogError("VizController: drag sample_vr_frames.csv into the 'Csv File' slot.");
-                    enabled = false;
-                    return;
-                }
-                source = new CsvFrameSource(csvFile.text, csvFramesPerSecond, true);
-            }
-            else
-            {
-                source = new TcpFrameSource(host, port);
+                Debug.LogError("VizController: drag sample_vr_frames.csv into the 'Csv File' slot.");
+                enabled = false;
+                return;
             }
 
             health.Team = teamName;
@@ -234,18 +278,23 @@ namespace EOSAT1
 
             // 1. take everything the reader thread has queued
             StateFrame f;
-            while (source.TryDequeue(out f)) buffer.Push(f);
+            while (source.TryDequeue(out f))
+            {
+                buffer.Push(f);
+                if (FrameReceived != null) FrameReceived(f);
+            }
 
-            // 2. put a pose on screen: a frozen frame (tests), or the interpolated live pose
+            // 2. put a pose on screen: a frozen frame (tests), a reviewed moment, or the interpolated live pose
             ScenePose pose;
+            FrameBuffer shown = ShownBuffer;
             if (frozen != null)
             {
                 ApplyFrame(frozen, FrameBuffer.ToPose(frozen));
                 havePose = true;
             }
-            else if (buffer.Sample(Clock.Now(), out pose))
+            else if (shown.Sample(Clock.Now(), out pose))
             {
-                ApplyFrame(buffer.Latest, pose);
+                ApplyFrame(shown.Latest, pose);
                 havePose = true;
             }
 
@@ -381,6 +430,8 @@ namespace EOSAT1
             s.SunIntensity = sunLight != null ? sunLight.intensity : -1f;
             s.Model = spacecraftModel != null ? spacecraftModel.CurrentName : "";
             Shown = s;
+
+            if (PoseApplied != null) PoseApplied(latest, p);
         }
 
         void LogHealthTransition()
@@ -616,7 +667,7 @@ namespace EOSAT1
             var sb = new StringBuilder();
             sb.AppendLine("Source: " + source.Description + (source.Connected ? "   [connected]" : "   [NOT connected]"));
 
-            StateFrame L = frozen != null ? frozen : buffer.Latest;
+            StateFrame L = CurrentFrame;
             if (L != null)
             {
                 sb.AppendLine("seq " + L.Seq + "   sim " + L.SimTimeUtc.ToString("HH:mm:ss") + "   met " + L.MetS.ToString("0") + " s   AOCS " + L.AocsMode
