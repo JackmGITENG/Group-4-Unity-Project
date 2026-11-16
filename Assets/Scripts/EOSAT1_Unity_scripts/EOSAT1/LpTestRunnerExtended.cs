@@ -1,0 +1,724 @@
+using System;
+using System.Collections;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using UnityEngine;
+
+namespace EOSAT1
+{
+    /// <summary>
+    /// Tests for the work added after Deliverable E. The original tests (1-10) are untouched and keep their
+    /// numbers and meaning; these are new numbers:
+    ///
+    ///   Test 11  reference vectors and spacecraft axes follow the data        (G5; extends Test 2)
+    ///   Test 12  status values equal the data, CSV path and live wire format  (G7)
+    ///   Test 13  spin-rate plot equals attitude.rate_body_deg_s               (G10)
+    ///   Test 14  VR viewpoints: spacecraft straight ahead, user never turned  (G4; needs a headset or the simulated one)
+    ///   Test 15  every interface text exists in English and French           (N1)
+    ///   Test 16  time controls on a recorded file; a user pause is not a data warning   (G8)
+    ///   Test 17  live link: a feed served inside the Editor on 127.0.0.1, with bad lines, a silent
+    ///            period and a dropped connection; recording and replay of the session    (G8, G9)
+    ///
+    /// Like the original tests they drive the same code the display uses, and expected values come from
+    /// plain maths on the raw CSV cells. Tests 16 and 17 take real time (about a minute together).
+    /// </summary>
+    public partial class LpTestRunner
+    {
+        bool extendedRunning;
+        public bool ExtendedRunning { get { return extendedRunning; } }
+
+        public void RunExtended()
+        {
+            if (!extendedRunning) StartCoroutine(ExtendedRoutine());
+        }
+
+        IEnumerator ExtendedRoutine()
+        {
+            extendedRunning = true;
+            var all = new StringBuilder();
+            try
+            {
+                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable };
+                foreach (Action t in quick)
+                {
+                    Run(t);
+                    all.AppendLine(report);
+                    all.AppendLine("------------------------------------------------------------");
+                }
+                report = "new-feature tests: time controls running (Test 16)...";
+                yield return RunTimeControls(all);
+                all.AppendLine("------------------------------------------------------------");
+                report = "new-feature tests: live link running (Test 17, about 40 s)...";
+                yield return RunLiveLink(all);
+                all.AppendLine("------------------------------------------------------------");
+            }
+            finally
+            {
+                extendedRunning = false;
+                report = all.ToString();
+                Debug.Log("EOSAT1 LP REPORT\n" + report);
+            }
+        }
+
+        static double D(Dictionary<string, string> row, string key)
+        {
+            return double.Parse(row[key], CultureInfo.InvariantCulture);
+        }
+
+        static string Verdict(bool ok) { return ok ? "PASS" : "FAIL"; }
+
+        // ------------------------------------------------------------------ test 11
+
+        void RunVectorsAndAxes()
+        {
+            string why = NeedViz();
+            if (why == null && csv5s == null) why = "Assign 'Csv5s' (sample_vr_frames.csv).";
+            ReferenceVectors rv = FindAnyObjectByType<ReferenceVectors>();
+            BodyAxes ba = FindAnyObjectByType<BodyAxes>();
+            if (why == null && rv == null) why = "No ReferenceVectors object in the scene (EOSAT1 > Project > Apply project layout).";
+            if (why == null && ba == null) why = "No BodyAxes object in the scene.";
+            if (why != null) { report = "LP1  TEST 11 - " + why; return; }
+
+            List<StateFrame> frames = LoadFrames(csv5s);
+            List<Dictionary<string, string>> raw = ReadRaw(csv5s);
+            int n = Math.Min(frames.Count, raw.Count);
+            AxisConvention.Arrow[] arrows = AxisConvention.BodyArrows;
+            double worstEarth = 0, worstSun = 0, worstAxis = 0;
+            double upVsZenith = -1, xVsVelocity = -1;
+
+            for (int i = 0; i < n; i++)
+            {
+                StateFrame f = frames[i];
+                Dictionary<string, string> r = raw[i];
+                viz.ApplyFrame(f, FrameBuffer.ToPose(f));
+                ba.Sync();
+
+                // expected directions by hand from the raw cells: ECI (x, y, z) -> Unity (x, z, y)
+                double px = D(r, "orbit_pos_eci_km_x"), py = D(r, "orbit_pos_eci_km_y"), pz = D(r, "orbit_pos_eci_km_z");
+                var toEarth = new Vector3((float)-px, (float)-pz, (float)-py);
+                var toSun = new Vector3((float)D(r, "sun_dir_eci_x"), (float)D(r, "sun_dir_eci_z"), (float)D(r, "sun_dir_eci_y"));
+                worstEarth = Math.Max(worstEarth, AngleDeg(rv.EarthArrowDirection, toEarth));
+                worstSun = Math.Max(worstSun, AngleDeg(rv.SunArrowDirection, toSun));
+
+                var q = new Quaternion((float)D(r, "attitude_q_body_to_eci_x"), (float)D(r, "attitude_q_body_to_eci_y"),
+                    (float)D(r, "attitude_q_body_to_eci_z"), (float)D(r, "attitude_q_body_to_eci_w"));
+                for (int k = 0; k < 3; k++)
+                {
+                    Vector3 icd = arrows[k].IcdBodyDir;
+                    worstAxis = Math.Max(worstAxis, AngleDeg(ba.ArrowWorldDirection(k), RefDirUnity(q, icd.x, icd.y, icd.z)));
+                }
+
+                // what the letters mean, checked once in the nadir hold (met 1500 s): for the client's convention
+                // Y must point away from the Earth and X along the direction of travel
+                if (upVsZenith < 0 && f.MetS >= 1500)
+                {
+                    var vel = new Vector3((float)D(r, "orbit_vel_eci_km_s_x"), (float)D(r, "orbit_vel_eci_km_s_z"), (float)D(r, "orbit_vel_eci_km_s_y"));
+                    upVsZenith = AngleDeg(ba.ArrowWorldDirection(1), -toEarth);
+                    xVsVelocity = AngleDeg(ba.ArrowWorldDirection(0), vel);
+                }
+            }
+
+            bool ok = worstEarth <= DirectionToleranceDeg && worstSun <= DirectionToleranceDeg && worstAxis <= DirectionToleranceDeg;
+            var sb = new StringBuilder();
+            sb.AppendLine("LP1  TEST 11 - reference vectors and spacecraft axes (G5; DC6, DC7), every frame");
+            sb.AppendLine(F("  frames checked: {0}", n));
+            sb.AppendLine(F("  drawn spacecraft->Earth arrow vs -position from the CSV: worst {0:0.0000} deg", worstEarth));
+            sb.AppendLine(F("  drawn spacecraft->Sun arrow vs sun_dir_eci from the CSV:  worst {0:0.0000} deg", worstSun));
+            sb.AppendLine(F("  drawn spacecraft axes (X, Y, Z arrows) vs the quaternion from the CSV: worst {0:0.0000} deg", worstAxis));
+            sb.AppendLine(F("  criterion: all within {0} deg on every frame  ->  {1}", DirectionToleranceDeg, Verdict(ok)));
+            sb.AppendLine("  axis names shown: " + AxisConvention.Name);
+            for (int k = 0; k < 3; k++)
+                sb.AppendLine(F("    shown {0} = ICD body ({1:0}, {2:0}, {3:0})  \"{4}\"", arrows[k].Label, arrows[k].IcdBodyDir.x, arrows[k].IcdBodyDir.y, arrows[k].IcdBodyDir.z, arrows[k].Meaning));
+            if (upVsZenith >= 0)
+                sb.AppendLine(F("  in the nadir hold (met 1500 s): shown Y is {0:0.00} deg from straight up (away from Earth), shown X is {1:0.00} deg from the direction of travel", upVsZenith, xVsVelocity));
+            report = sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ test 12
+
+        // the example frame printed in the ICD (section 5), as it travels on the wire
+        const string IcdExampleLine =
+            "{\"type\":\"state\",\"schema\":\"smo-vr/1\",\"seq\":1812,\"sim_time\":\"2026-08-20T12:30:12.000Z\",\"met_s\":1812.0,\"tick\":1812,\"speed\":1.0," +
+            "\"orbit\":{\"pos_eci_km\":[-4702.3,2515.9,4406.8],\"vel_eci_km_s\":[-3.09,4.07,-5.62],\"lat_deg\":39.8,\"lon_deg\":-77.1,\"alt_km\":505.2}," +
+            "\"attitude\":{\"q_body_to_eci\":[0.123,-0.702,0.281,0.643],\"rate_body_deg_s\":[0.0,-0.0635,0.0],\"aocs_mode\":\"NOMINAL\",\"pointing\":\"NADIR\"}," +
+            "\"sun\":{\"dir_eci\":[-0.843,0.493,0.214],\"dir_body\":[0.41,0.47,-0.78],\"in_eclipse\":false,\"sun_fraction\":1.0}," +
+            "\"earth\":{\"dir_body\":[0.0,0.0,1.0],\"gmst_deg\":156.4,\"radius_km\":6371.0}," +
+            "\"deploy\":{\"wing_py\":{\"state\":\"DEPLOYED\",\"fraction\":1.0},\"wing_my\":{\"state\":\"DEPLOYING\",\"fraction\":0.43},\"sada_angle_deg\":-48.2," +
+            "\"antenna\":{\"state\":\"DEPLOYED\",\"deployed\":true,\"sensor\":\"DEPLOYED\"}}," +
+            "\"mission\":{\"sc_mode\":\"SAFE\",\"phase\":\"LEOP\",\"in_contact\":true,\"ground_station\":\"Iqaluit\"}}";
+
+        void RunStatusFields()
+        {
+            string why = NeedViz();
+            if (why == null && csv5s == null) why = "Assign 'Csv5s' (sample_vr_frames.csv).";
+            if (why != null) { report = "LP3  TEST 12 - " + why; return; }
+
+            List<StateFrame> frames = LoadFrames(csv5s);
+            List<Dictionary<string, string>> raw = ReadRaw(csv5s);
+            int n = Math.Min(frames.Count, raw.Count);
+            int rows = 0, bad = 0;
+            string firstBad = "";
+            for (int i = 0; i < n; i++)
+            {
+                StateFrame f = frames[i];
+                Dictionary<string, string> r = raw[i];
+                bool ok = f.HasGeo && Math.Abs(f.LatDeg - D(r, "orbit_lat_deg")) < 1e-9 && Math.Abs(f.LonDeg - D(r, "orbit_lon_deg")) < 1e-9
+                    && Math.Abs(f.AltKm - D(r, "orbit_alt_km")) < 1e-9
+                    && f.HasRate && Math.Abs(f.RateBodyDegS.x - D(r, "attitude_rate_body_deg_s_x")) < 1e-5
+                    && Math.Abs(f.RateBodyDegS.y - D(r, "attitude_rate_body_deg_s_y")) < 1e-5
+                    && Math.Abs(f.RateBodyDegS.z - D(r, "attitude_rate_body_deg_s_z")) < 1e-5
+                    && f.AocsMode == r["attitude_aocs_mode"] && f.Pointing == r["attitude_pointing"]
+                    && f.ScMode == r["mission_sc_mode"] && f.Phase == r["mission_phase"]
+                    && f.GroundStation == r["mission_ground_station"] && f.HasContact && f.InContact == (r["mission_in_contact"] == "1")
+                    && f.AntennaSensor == r["deploy_antenna_sensor"]
+                    && f.HasAntennaDeployed && f.AntennaDeployed == (r["deploy_antenna_deployed"] == "1")
+                    && Math.Abs(f.WingPy.Fraction - D(r, "deploy_wing_py_fraction")) < 1e-5
+                    && Math.Abs(f.WingMy.Fraction - D(r, "deploy_wing_my_fraction")) < 1e-5
+                    && f.InEclipse == (r["sun_in_eclipse"] == "1");
+                rows++;
+                if (!ok) { bad++; if (firstBad.Length == 0) firstBad = "row " + (i + 1) + " (met " + r["met_s"] + ")"; }
+            }
+
+            // the same parser on the wire format (the ICD's own example frame)
+            StateFrame e;
+            string err;
+            bool wire = FrameParser.Parse(IcdExampleLine, out e, out err) == ParseKind.State
+                && e.HasGeo && Math.Abs(e.LatDeg - 39.8) < 1e-9 && Math.Abs(e.LonDeg + 77.1) < 1e-9 && Math.Abs(e.AltKm - 505.2) < 1e-9
+                && e.HasRate && Math.Abs(e.RateBodyDegS.y + 0.0635f) < 1e-6f && e.RateBodyDegS.x == 0f && e.RateBodyDegS.z == 0f
+                && e.AocsMode == "NOMINAL" && e.Pointing == "NADIR" && e.ScMode == "SAFE" && e.Phase == "LEOP"
+                && e.HasContact && e.InContact && e.GroundStation == "Iqaluit" && e.AntennaSensor == "DEPLOYED"
+                && e.HasAntennaDeployed && e.AntennaDeployed && Math.Abs(e.WingMy.Fraction - 0.43f) < 1e-6f;
+
+            // what the VR status panel writes for three moments
+            var sb = new StringBuilder();
+            sb.AppendLine("LP3  TEST 12 - status values equal the data (G7; DC5, DC8, DC14)");
+            sb.AppendLine(F("  CSV path: {0} rows, 17 status values each (lat, lon, alt, rate x3, modes, contact, antenna, wings, eclipse): {1} rows differ  {2}",
+                rows, bad, bad == 0 ? "ok" : "FIRST: " + firstBad));
+            sb.AppendLine("  live wire format (the example frame of ICD section 5 through the same parser): " + (wire ? "ok" : "DIFFERS " + err));
+
+            bool panelOk = true;
+            VrInterface ui = FindAnyObjectByType<VrInterface>();
+            if (ui == null || !ui.Built)
+            {
+                sb.AppendLine("  VR status panel: not built in this run (no VrInterface) - text check skipped");
+            }
+            else
+            {
+                double[] moments = { 500, 1315, 1415, 2500, 4500 };
+                foreach (double met in moments)
+                {
+                    StateFrame f = ByMet(frames, met);
+                    viz.ApplyFrame(f, FrameBuffer.ToPose(f));
+                    string wantA = Loc.T("st_deployed_pct", f.WingPy.Fraction * 100f), wantB = Loc.T("st_deployed_pct", f.WingMy.Fraction * 100f);
+                    string wantLat = f.LatDeg.ToString("0.0", CultureInfo.InvariantCulture), wantAlt = f.AltKm.ToString("0", CultureInfo.InvariantCulture);
+                    string wantAnt = f.Antenna.State == DeployState.Deployed ? Loc.T("st_ant_out") : Loc.T("st_ant_in");
+                    bool ok = ui.Status.ValueText(2) == wantA && ui.Status.ValueText(3) == wantB
+                        && ui.Status.ValueText(0).Contains(wantLat) && ui.Status.ValueText(0).Contains(wantAlt + " km")
+                        && ui.Status.ValueText(1).StartsWith(f.InEclipse ? Loc.T("st_eclipse") : (f.SunFraction < 0.999f ? Loc.T("st_penumbra") : Loc.T("st_in_sun")))
+                        && ui.Status.ValueText(4) == wantAnt
+                        && ui.Status.ValueText(5).StartsWith(f.AocsMode) && ui.Status.ValueText(6).StartsWith(f.ScMode);
+                    panelOk &= ok;
+                    sb.AppendLine(F("  panel at met {0:0} s: \"{1}\" | {2} | +Y {3} | -Y {4} | {5} | {6} | {7}   {8}", f.MetS,
+                        ui.Status.ValueText(0).Replace("\n", ", "), ui.Status.ValueText(1), ui.Status.ValueText(2), ui.Status.ValueText(3),
+                        ui.Status.ValueText(4), ui.Status.ValueText(5), ui.Status.ValueText(6), ok ? "ok" : "DIFFERS"));
+                }
+                // JAMMED: frame at 650 s edited, as in Test 5
+                StateFrame j = ByMet(frames, 650);
+                DeployInfo saved = j.Antenna;
+                j.Antenna = new DeployInfo { State = DeployState.Jammed, Fraction = 0f };
+                j.Seq += 100000;   // a different frame as far as the panel is concerned
+                viz.ApplyFrame(j, FrameBuffer.ToPose(j));
+                bool jamOk = ui.Status.ValueText(4) == Loc.T("st_ant_jam");
+                j.Antenna = saved;
+                j.Seq -= 100000;
+                panelOk &= jamOk;
+                sb.AppendLine("  panel with a JAMMED antenna: \"" + Loc.T("st_ant_jam") + "\" shown  " + (jamOk ? "ok" : "DIFFERS"));
+            }
+            sb.AppendLine("  criterion: 0 rows differ, wire example ok, panel texts ok  ->  " + Verdict(bad == 0 && wire && panelOk));
+            report = sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ test 13
+
+        void RunRatePlot()
+        {
+            string why = NeedViz();
+            if (why == null && csv5s == null) why = "Assign 'Csv5s' (sample_vr_frames.csv).";
+            VrInterface ui = FindAnyObjectByType<VrInterface>();
+            if (why == null && (ui == null || !ui.Built)) why = "the VR interface is not built in this run.";
+            if (why != null) { report = "LP3  TEST 13 - " + why; return; }
+
+            List<StateFrame> frames = LoadFrames(csv5s);
+            List<Dictionary<string, string>> raw = ReadRaw(csv5s);
+            int n = Math.Min(frames.Count, raw.Count);
+            int checkedRows = 0, bad = 0;
+            double worst = 0;
+            Vector3 holdShown = Vector3.zero, holdIcd = Vector3.zero;
+            for (int i = 0; i < n; i++)
+            {
+                StateFrame f = frames[i];
+                viz.ApplyFrame(f, FrameBuffer.ToPose(f));       // the plot takes its sample from the frame put on screen
+                var want = new Vector3((float)D(raw[i], "attitude_rate_body_deg_s_x"), (float)D(raw[i], "attitude_rate_body_deg_s_y"), (float)D(raw[i], "attitude_rate_body_deg_s_z"));
+                double d = (ui.Plot.LatestIcdRate - want).magnitude;
+                Vector3 shownWant = AxisConvention.RateAboutShownAxes(want);
+                d = Math.Max(d, (ui.Plot.LatestShownRate - shownWant).magnitude);
+                worst = Math.Max(worst, d);
+                checkedRows++;
+                if (d > 1e-5) bad++;
+                if (Math.Abs(f.MetS - 1700) < 2.6) { holdShown = ui.Plot.LatestShownRate; holdIcd = ui.Plot.LatestIcdRate; }
+            }
+            AxisConvention.Arrow[] a = AxisConvention.BodyArrows;
+            bool hold = Math.Abs(holdIcd.y + 0.0635f) < 1e-4f && Math.Abs(holdIcd.x) < 1e-4f && Math.Abs(holdIcd.z) < 1e-4f;
+            var sb = new StringBuilder();
+            sb.AppendLine("LP3  TEST 13 - spin-rate plot equals attitude.rate_body_deg_s (G10)");
+            sb.AppendLine(F("  rows plotted and compared with the CSV: {0}; differing: {1}; largest difference {2:0.0000000} deg/s", checkedRows, bad, worst));
+            sb.AppendLine(F("  nadir hold (met 1700 s), ICD body axes: X {0:+0.0000;-0.0000} Y {1:+0.0000;-0.0000} Z {2:+0.0000;-0.0000} deg/s (expected 0, -0.0635, 0)  {3}",
+                holdIcd.x, holdIcd.y, holdIcd.z, hold ? "ok" : "DIFFERS"));
+            sb.AppendLine(F("  the same moment as labelled on the plot ({0}): about {1} {2:+0.0000;-0.0000}, about {3} {4:+0.0000;-0.0000}, about {5} {6:+0.0000;-0.0000}",
+                AxisConvention.Name, a[0].Label, holdShown.x, a[1].Label, holdShown.y, a[2].Label, holdShown.z));
+            sb.AppendLine("  criterion: every row equal, nadir hold 0.0635 deg/s about ICD body Y  ->  " + Verdict(bad == 0 && hold));
+            report = sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ test 14
+
+        void RunVrViews()
+        {
+            string why = NeedViz();
+            if (why == null && cameraRig == null) why = "Assign 'Camera Rig'.";
+            if (why == null && csv5s == null) why = "Assign 'Csv5s' (sample_vr_frames.csv).";
+            if (why != null) { report = "LP4  TEST 14 - " + why; return; }
+            XrSession xr = XrSession.Instance;
+            if (!XrSession.HeadsetLike || xr.Rig == null)
+            {
+                report = "LP4  TEST 14 - VR viewpoints: SKIPPED in the desktop view.\n" +
+                         "  Run it in the headset, or with EOSAT1 > Dev > Simulate headset ticked before pressing Play.";
+                return;
+            }
+
+            if (frames5Cache == null) frames5Cache = LoadFrames(csv5s);
+            double[] checkpoints = { 0, 200, 400, 700, 900, 1500, 2500 };
+            int savedView = cameraRig.CurrentIndex;
+            var sb = new StringBuilder();
+            sb.AppendLine("LP4  TEST 14 - VR viewpoints (G4; DC1, DC16, DC17), mode " + xr.CurrentMode);
+            sb.AppendLine("  each view is entered at each checkpoint; then the next frame (5 s later) is applied without re-entering it");
+            int good = 0, total = 0;
+            bool neverTurned = true, bodyFollows = true;
+            for (int v = 0; v < CameraRig.ViewNames.Length; v++)
+            {
+                double worstAim = 0, worstDist = 0, worstTurn = 0;
+                foreach (double met in checkpoints)
+                {
+                    StateFrame f = ByMet(frames5Cache, met);
+                    cameraRig.SetView(v);
+                    cameraRig.ForceHeadsetSnap();
+                    viz.ApplyFrame(f, FrameBuffer.ToPose(f));
+
+                    // where "level ahead" is for the user: the rig turned by the head's yaw only
+                    Quaternion level = xr.Rig.rotation * Quaternion.Euler(0f, xr.Head.localEulerAngles.y, 0f);
+                    Vector3 toCraft = viz.spacecraft.position - xr.Head.position;
+                    double aim = AngleDeg(level * Vector3.forward, toCraft);
+                    double dist = Math.Abs(toCraft.magnitude - cameraRig.distance);
+                    worstAim = Math.Max(worstAim, aim);
+                    worstDist = Math.Max(worstDist, dist);
+                    total++;
+                    if (aim <= 1.0 && dist <= 0.01) good++;
+
+                    // the next frame: world-fixed views must leave the rig exactly where it is
+                    Quaternion before = xr.Rig.rotation;
+                    Vector3 bodyDirBefore = Quaternion.Inverse(viz.spacecraft.rotation) * (xr.Head.position - viz.spacecraft.position);
+                    StateFrame next = ByMet(frames5Cache, met + 5);
+                    viz.ApplyFrame(next, FrameBuffer.ToPose(next));
+                    double turn = Quaternion.Angle(before, xr.Rig.rotation);
+                    if (v == CameraRig.BodyFixedView)
+                    {
+                        Vector3 bodyDirAfter = Quaternion.Inverse(viz.spacecraft.rotation) * (xr.Head.position - viz.spacecraft.position);
+                        if (AngleDeg(bodyDirBefore, bodyDirAfter) > 0.05) bodyFollows = false;
+                    }
+                    else
+                    {
+                        worstTurn = Math.Max(worstTurn, turn);
+                        if (turn > 0.001) neverTurned = false;
+                    }
+                }
+                sb.AppendLine(F("  view {0}: spacecraft within {1:0.000} deg of straight ahead, distance off by {2:0.0000} m{3}", CameraRig.ViewNames[v], worstAim, worstDist,
+                    v == CameraRig.BodyFixedView ? "; viewer stays fixed to the spacecraft: " + (bodyFollows ? "yes" : "NO")
+                                                 : F("; user turned between frames: {0:0.0000} deg", worstTurn)));
+            }
+
+            // adjustable distance (DC16, DC17)
+            float savedDistance = cameraRig.distance;
+            cameraRig.SetView(0);
+            cameraRig.ChangeDistance(-100f);
+            float min = cameraRig.distance;
+            cameraRig.ChangeDistance(100f);
+            float max = cameraRig.distance;
+            cameraRig.distance = savedDistance;
+            bool distOk = Mathf.Approximately(min, CameraRig.MinDistance) && Mathf.Approximately(max, CameraRig.MaxDistance);
+            sb.AppendLine(F("  distance limits: {0:0.0} m to {1:0.0} m  {2}", min, max, distOk ? "ok" : "WRONG"));
+
+            cameraRig.SetView(savedView);
+            cameraRig.ForceHeadsetSnap();
+            bool pass = good == total && neverTurned && bodyFollows && distOk;
+            sb.AppendLine(F("  criterion: spacecraft straight ahead (1 deg, 1 cm) in {0} of {1} placements, user never turned in the world-fixed views, "
+                + "fixed view follows the spacecraft  ->  {2}", good, total, Verdict(pass)));
+            sb.AppendLine("  Not covered here: comfort itself, and real head tracking. Those need a person in the headset.");
+            report = sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ test 15 and the VR part of test 7
+
+        void RunTextTable()
+        {
+            int keys = 0, missing = 0;
+            var sb = new StringBuilder();
+            sb.AppendLine("LP5  TEST 15 - interface texts in English and French (N1)");
+            foreach (string key in Loc.Keys)
+            {
+                keys++;
+                if (string.IsNullOrWhiteSpace(Loc.English(key)) || string.IsNullOrWhiteSpace(Loc.FrenchText(key)))
+                {
+                    missing++;
+                    sb.AppendLine("    missing: " + key);
+                }
+            }
+            sb.AppendLine(F("  texts: {0}; without both languages: {1}  ->  {2}", keys, missing, Verdict(missing == 0)));
+            sb.AppendLine("  The French wording is a draft and still needs a person to review it.");
+            report = sb.ToString();
+        }
+
+        void AppendVrContrast(StringBuilder sb)
+        {
+            sb.AppendLine("  VR panels (opaque, so the scene behind does not matter):");
+            float worst = float.MaxValue;
+            foreach (var pair in VrUi.ColorPairs)
+            {
+                float ratio = VrUi.ContrastRatio(pair.text, pair.background);
+                worst = Mathf.Min(worst, ratio);
+                sb.AppendLine(F("    {0}: {1:0.0}:1", pair.name, ratio));
+            }
+            sb.AppendLine(F("  VR panels, lowest ratio {0:0.0}:1 (acceptable >= 4.5:1, ideal >= 7:1)  ->  {1}", worst, worst >= 4.5f ? "PASS" : "FAIL"));
+        }
+
+        // ------------------------------------------------------------------ test 16
+
+        IEnumerator RunTimeControls(StringBuilder outText)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("LP2  TEST 16 - time controls on a recorded file (G8; DC11)");
+            PlaybackController pb = FindAnyObjectByType<PlaybackController>();
+            if (viz == null || pb == null || !(viz.Source is CsvFrameSource))
+            {
+                sb.AppendLine("  SKIPPED: needs the PlaybackController and Source Kind = CsvFile.");
+                outText.Append(sb);
+                yield break;
+            }
+            viz.Unfreeze();
+            int ok = 0, total = 0;
+            Action<string, bool> check = (name, good) => { total++; if (good) ok++; sb.AppendLine("  " + name + "  " + (good ? "ok" : "FAIL")); };
+
+            pb.Resume();
+            yield return new WaitForSecondsRealtime(0.6f);
+            int transitions = viz.HealthTransitions.Count;
+
+            pb.Pause();
+            yield return new WaitForSecondsRealtime(0.3f);
+            int at = pb.Index;
+            yield return new WaitForSecondsRealtime(3.5f);          // longer than the 2 s "stale" limit
+            check(F("pause: held on point {0} for 3.5 s, no data warning (health {1})", at, viz.Health.Level),
+                pb.IsPaused && pb.Index == at && viz.Health.Level == HealthLevel.Ok && viz.HealthTransitions.Count == transitions);
+
+            pb.Step(1);
+            yield return new WaitForSecondsRealtime(0.3f);
+            check(F("step forward while paused: point {0} -> {1}", at, pb.Index), pb.Index == at + 1);
+            pb.Step(-3);
+            yield return new WaitForSecondsRealtime(0.3f);
+            check(F("step back 3 while paused: -> {0}", pb.Index), pb.Index == Math.Max(0, at - 2));
+
+            pb.Seek01(0.5f);
+            yield return new WaitForSecondsRealtime(0.3f);
+            check(F("scrub to the middle: point {0} of {1}", pb.Index, pb.Count), Math.Abs(pb.Index - (pb.Count - 1) / 2) <= 1 && pb.IsPaused);
+            StateFrame mid = viz.CurrentFrame;
+            yield return new WaitForSecondsRealtime(1.2f);
+            check("display shows the scrubbed moment", viz.CurrentFrame != null && mid != null && viz.CurrentFrame.Seq == mid.Seq);
+
+            int skip = pb.PointsForSeconds(60.0);
+            pb.Step(skip);
+            yield return new WaitForSecondsRealtime(0.3f);
+            check(F("skip 1 minute = {0} points: met {1:0} -> {2:0} s", skip, mid != null ? mid.MetS : 0, viz.CurrentFrame.MetS),
+                mid != null && Math.Abs(viz.CurrentFrame.MetS - mid.MetS - 60.0) < 0.5);
+
+            double s0 = pb.Speed;
+            pb.ChangeSpeed(1);
+            double s1 = pb.Speed;
+            pb.ChangeSpeed(-1);
+            pb.ChangeSpeed(-1);
+            double s2 = pb.Speed;
+            pb.ChangeSpeed(1);
+            check(F("speed: x{0} -> x{1} -> x{2}", s0, s1, s2), s1 > s0 && s2 < s0 && pb.Speed == s0);
+
+            pb.Resume();
+            yield return new WaitForSecondsRealtime(1.0f);
+            check(F("resume: playing on from point {0}", pb.Index), !pb.IsPaused && pb.Index > (pb.Count - 1) / 2);
+
+            pb.Restart();
+            yield return new WaitForSecondsRealtime(0.6f);
+            check(F("restart: at point {0}, playing", pb.Index), !pb.IsPaused && pb.Index < 12);
+
+            check("no data warning at any time during the test", viz.HealthTransitions.Count == transitions);
+            sb.AppendLine(F("  criterion: every control does what it says, and a user pause never raises the data warning  ->  {0} of {1}  {2}", ok, total, Verdict(ok == total)));
+            sb.AppendLine("  (Test 8 still checks the other half: when the feed really stops, the warning must appear.)");
+            outText.Append(sb);
+        }
+
+        // ------------------------------------------------------------------ test 17
+
+        IEnumerator RunLiveLink(StringBuilder outText)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("LP2  TEST 17 - live link, recording and replay (G8, G9; DC10, DC11, DC12, DC31, DC34)");
+            PlaybackController pb = FindAnyObjectByType<PlaybackController>();
+            SessionRecorder rec = FindAnyObjectByType<SessionRecorder>();
+            if (viz == null || pb == null || rec == null || csv1s == null)
+            {
+                sb.AppendLine("  SKIPPED: needs VizController, PlaybackController, SessionRecorder and 'Csv1s'.");
+                outText.Append(sb);
+                yield break;
+            }
+
+            const int port = 8137;
+            var rowsSource = new CsvFrameSource(csv1s.text, 1.0, false);
+            var feed = new LoopbackFeed(port, rowsSource.JsonRows, 10.0);
+            string startError = feed.Start();
+            if (startError != null)
+            {
+                sb.AppendLine("  SKIPPED: could not open 127.0.0.1:" + port + " (" + startError + ")");
+                outText.Append(sb);
+                yield break;
+            }
+            sb.AppendLine("  a feed inside the Editor serves the 1 s sample rows on 127.0.0.1:" + port + " at 10 frames/s, in the wire format");
+
+            int ok = 0, total = 0;
+            Action<string, bool> check = (name, good) => { total++; if (good) ok++; sb.AppendLine("  " + name + "  " + (good ? "ok" : "FAIL")); };
+            bool recordWas = rec.recordLiveSessions;
+            rec.recordLiveSessions = true;
+            viz.Unfreeze();
+            viz.UseSource(new TcpFrameSource("127.0.0.1", port));
+            try
+            {
+                // ---- connect
+                float t0 = Time.unscaledTime;
+                while (viz.Source.FramesReceived < 20 && Time.unscaledTime - t0 < 8f) yield return null;
+                check(F("connected and receiving: {0} frames after {1:0.0} s", viz.Source.FramesReceived, Time.unscaledTime - t0), viz.Source.FramesReceived >= 20);
+                yield return new WaitForSecondsRealtime(1.5f);
+                check(F("status line sent back to the server (ICD section 7): {0} received", feed.StatusLines), feed.StatusLines >= 1);
+                check("health Ok while the feed runs", viz.Health.Level == HealthLevel.Ok);
+                DateTime firstSim = pb.LiveTimeline.Count > 0 ? pb.LiveTimeline[0].SimTimeUtc : DateTime.MinValue;
+
+                // ---- review of a live feed
+                pb.Pause();
+                yield return new WaitForSecondsRealtime(0.2f);
+                long seqHeld = viz.CurrentFrame.Seq;
+                long framesBefore = viz.Source.FramesReceived;
+                yield return new WaitForSecondsRealtime(3.0f);
+                check(F("pause on live: display held on seq {0} for 3 s while {1} more frames arrived; no warning", seqHeld, viz.Source.FramesReceived - framesBefore),
+                    pb.IsPaused && pb.CanGoLive && viz.CurrentFrame.Seq == seqHeld && viz.Source.FramesReceived > framesBefore + 10 && viz.Health.Level == HealthLevel.Ok);
+                int idx = pb.Index;
+                pb.Step(-5);
+                yield return null;
+                check(F("step back 5 in review: point {0} -> {1}", idx, pb.Index), pb.Index == idx - 5 && viz.CurrentFrame == pb.LiveTimeline[pb.Index]);
+                pb.Seek01(0f);
+                yield return null;
+                check("scrub to the start of the session", pb.Index == 0 && viz.CurrentFrame == pb.LiveTimeline[0]);
+                pb.Resume();
+                yield return new WaitForSecondsRealtime(1.0f);
+                check(F("play in review: moved on to point {0}", pb.Index), pb.Index > 3 && pb.CanGoLive);
+                pb.GoLive();
+                yield return new WaitForSecondsRealtime(0.3f);
+                check("back to live: newest frame on screen", pb.AtLive && viz.CurrentFrame == viz.Buffer.Latest);
+
+                // ---- bad input (what vr_stub.py --chaos does)
+                long badBefore = viz.Source.BadLines;
+                feed.Inject("{\"type\":\"state\",\"seq\":");                                 // truncated line
+                feed.Inject("this is not json at all");
+                feed.Inject("{\"type\":\"state\",\"seq\":1,\"sim_time\":\"not a date\"}");   // right shape, wrong content
+                feed.Inject("{\"type\":\"something_new\",\"value\":42}");                    // unknown message type: must be ignored
+                feed.Inject("{\"type\":\"state\",\"x\":\"" + new string('A', 6000) + "\"}"); // very long line
+                yield return new WaitForSecondsRealtime(1.0f);
+                long framesAfterBad = viz.Source.FramesReceived;
+                yield return new WaitForSecondsRealtime(0.5f);
+                check(F("5 bad lines sent: {0} counted as bad, unknown type ignored, frames keep arriving", viz.Source.BadLines - badBefore),
+                    viz.Source.BadLines - badBefore == 4 && viz.Source.FramesReceived > framesAfterBad);
+
+                // ---- data loss and recovery (DC11, DC31)
+                feed.Silent = true;
+                float lost = Time.unscaledTime;
+                while (viz.Health.Level != HealthLevel.Stale && Time.unscaledTime - lost < 8f) yield return null;
+                float warnDelay = Time.unscaledTime - lost;
+                check(F("feed goes silent: warning after {0:0.00} s (limit 5 s)", warnDelay), viz.Health.Level == HealthLevel.Stale && warnDelay <= WarningLimitSeconds);
+                yield return new WaitForSecondsRealtime(1.0f);
+                feed.Silent = false;
+                float back = Time.unscaledTime;
+                while ((viz.Health.StatusWord & HealthMonitor.DataFresh) == 0 && Time.unscaledTime - back < 8f) yield return null;
+                float recover = Time.unscaledTime - back;
+                check(F("feed returns: data fresh again after {0:0.00} s (limit 5 s)", recover), (viz.Health.StatusWord & HealthMonitor.DataFresh) != 0 && recover <= WarningLimitSeconds);
+
+                // ---- dropped connection and automatic reconnect (ICD rule 4)
+                long beforeDrop = viz.Source.FramesReceived;
+                feed.DropClient();
+                float drop = Time.unscaledTime;
+                yield return new WaitForSecondsRealtime(0.5f);
+                while (viz.Source.FramesReceived <= beforeDrop + 5 && Time.unscaledTime - drop < 10f) yield return null;
+                float reconnect = Time.unscaledTime - drop;
+                check(F("connection dropped by the server: receiving again after {0:0.0} s (limit 5 s)", reconnect), viz.Source.FramesReceived > beforeDrop + 5 && reconnect <= WarningLimitSeconds);
+
+                // ---- the recording holds exactly the frames received, and replays
+                feed.Silent = true;
+                yield return new WaitForSecondsRealtime(0.6f);
+                long received = viz.Source.FramesReceived;
+                long written = rec.FramesWritten;
+                string file = rec.CurrentFile;
+                check(F("recording: {0} frames received, {1} written to {2}", received, written, Path.GetFileName(file)), received == written && written > 100);
+                bool opened = pb.OpenRecording(file);          // this also closes the recording file
+                yield return new WaitForSecondsRealtime(1.5f);
+                var replay = viz.Source as CsvFrameSource;
+                check(F("replay of the recording: {0} frames in the file, first one at the same simulator time", replay != null ? replay.RowCount : 0),
+                    opened && replay != null && replay.RowCount == written && firstSim != DateTime.MinValue);
+                pb.Seek01(0f);
+                yield return new WaitForSecondsRealtime(0.4f);
+                check("replay starts on the first recorded moment", viz.CurrentFrame != null && viz.CurrentFrame.SimTimeUtc == firstSim);
+                pb.Seek01(1f);
+                yield return new WaitForSecondsRealtime(2.6f);
+                check("end of the recording is not treated as lost data", viz.Health.Level == HealthLevel.Ok);
+            }
+            finally
+            {
+                feed.Stop();
+                rec.recordLiveSessions = recordWas;
+                pb.BackToConfiguredSource();
+            }
+            sb.AppendLine(F("  criterion: all steps ok, no exception  ->  {0} of {1}  {2}", ok, total, Verdict(ok == total)));
+            sb.AppendLine("  This is the automatic version. The 10-minute run against the real test kit is still:  python vr_stub.py --chaos");
+            outText.Append(sb);
+        }
+    }
+
+    /// <summary>
+    /// A very small stand-in for the simulator, used by Test 17 only: a TCP server on 127.0.0.1 that sends a
+    /// hello and then state lines at a fixed rate, counts the status lines sent back, and can misbehave on
+    /// request (extra lines, silence, dropping the client).
+    /// </summary>
+    public class LoopbackFeed
+    {
+        readonly int port;
+        readonly IList<string> rows;
+        readonly int intervalMs;
+        readonly ConcurrentQueue<string> injected = new ConcurrentQueue<string>();
+        TcpListener listener;
+        Thread thread;
+        volatile bool running, dropRequested;
+        int statusLines;
+
+        public volatile bool Silent;
+        public int StatusLines { get { return statusLines; } }
+
+        public LoopbackFeed(int port, IList<string> rows, double framesPerSecond)
+        {
+            this.port = port;
+            this.rows = rows;
+            intervalMs = Math.Max(5, (int)(1000.0 / framesPerSecond));
+        }
+
+        /// <summary>Returns null when listening, otherwise the reason it could not start.</summary>
+        public string Start()
+        {
+            try
+            {
+                listener = new TcpListener(IPAddress.Loopback, port);
+                listener.Start();
+            }
+            catch (Exception e) { return e.Message; }
+            running = true;
+            thread = new Thread(Run) { IsBackground = true, Name = "EOSAT1-LoopbackFeed" };
+            thread.Start();
+            return null;
+        }
+
+        public void Inject(string line) { injected.Enqueue(line); }
+        public void DropClient() { dropRequested = true; }
+
+        public void Stop()
+        {
+            running = false;
+            try { listener.Stop(); } catch (Exception) { }
+            if (thread != null) thread.Join(500);
+        }
+
+        void Run()
+        {
+            int next = 0;
+            var incoming = new StringBuilder();
+            var buffer = new byte[4096];
+            while (running)
+            {
+                TcpClient client = null;
+                try
+                {
+                    if (!listener.Pending()) { Thread.Sleep(20); continue; }
+                    client = listener.AcceptTcpClient();
+                    client.NoDelay = true;
+                    NetworkStream s = client.GetStream();
+                    Send(s, "{\"type\":\"hello\",\"schema\":\"smo-vr/1\",\"source\":\"eosat1-loopback-test\",\"max_rate_hz\":10}");
+                    dropRequested = false;
+                    while (running && !dropRequested)
+                    {
+                        while (s.DataAvailable)
+                        {
+                            int n = s.Read(buffer, 0, buffer.Length);
+                            if (n <= 0) break;
+                            incoming.Append(Encoding.UTF8.GetString(buffer, 0, n));
+                        }
+                        int nl;
+                        string text = incoming.ToString();
+                        while ((nl = text.IndexOf('\n')) >= 0)
+                        {
+                            if (text.Substring(0, nl).Contains("\"status\"")) Interlocked.Increment(ref statusLines);
+                            text = text.Substring(nl + 1);
+                        }
+                        incoming.Clear();
+                        incoming.Append(text);
+
+                        string extra;
+                        while (injected.TryDequeue(out extra)) Send(s, extra);
+                        if (!Silent)
+                        {
+                            Send(s, rows[next % rows.Count]);
+                            next++;
+                        }
+                        Thread.Sleep(intervalMs);
+                    }
+                }
+                catch (Exception)
+                {
+                    // the client went away, or the listener was stopped: wait for the next client
+                }
+                finally
+                {
+                    if (client != null) client.Close();
+                }
+            }
+        }
+
+        static void Send(NetworkStream s, string line)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
+            s.Write(bytes, 0, bytes.Length);
+        }
+    }
+}

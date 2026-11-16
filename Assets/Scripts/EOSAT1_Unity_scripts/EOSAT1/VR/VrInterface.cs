@@ -45,6 +45,7 @@ namespace EOSAT1
         public StatusPanel Status { get; private set; }
         public RatePlotPanel Plot { get; private set; }
         public GroundTrackPanel GroundTrack { get; private set; }
+        public VrComfort Comfort { get; private set; }
         public bool Built { get; private set; }
 
         // what is shown (the "Show" page). Extras = everything except the spacecraft, Earth and Sun themselves.
@@ -89,6 +90,13 @@ namespace EOSAT1
                 if (viz == null || (xr != null && xr.CurrentMode == XrSession.Mode.Deciding)) return;
                 Build();
             }
+            if (Input == null || Menu == null)
+            {
+                // scripts were recompiled while playing: the panels' code-built state is gone. Stop quietly;
+                // pressing Play again rebuilds everything.
+                enabled = false;
+                return;
+            }
             Place();
             ReadControllers();
         }
@@ -121,6 +129,7 @@ namespace EOSAT1
 
             // the older prototype panel is replaced by these panels in a headset
             if (headset && oldMenu != null) oldMenu.enabled = false;
+            if (headset) Comfort = gameObject.AddComponent<VrComfort>();
 
             Built = true;
         }

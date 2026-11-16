@@ -222,6 +222,9 @@ namespace EOSAT1
         /// <summary>Re-place the rig for the current view, lined up with where the user is facing now.</summary>
         public void Recentre() { recentreRequested = true; }
 
+        /// <summary>Tests only: place the rig for the current view on the next Apply, at once and without the blink.</summary>
+        public void ForceHeadsetSnap() { snapView = -1; snapPending = false; }
+
         void ApplyHeadset(ScenePose p, Vector3 pos, Vector3 up, Vector3 bodyPos, Vector3 bodyUp)
         {
             XrSession xr = XrSession.Instance;

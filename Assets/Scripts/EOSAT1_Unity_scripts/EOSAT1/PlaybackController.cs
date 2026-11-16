@@ -294,7 +294,11 @@ namespace EOSAT1
         {
             try
             {
-                CsvFrameSource src = CsvFrameSource.FromJsonLines(File.ReadLines(path), 1.0, false,
+                // the session being recorded right now can be replayed too: finish its file first
+                SessionRecorder rec = FindAnyObjectByType<SessionRecorder>();
+                if (rec != null && string.Equals(rec.CurrentFile, path, StringComparison.OrdinalIgnoreCase)) rec.FinishFile();
+
+                CsvFrameSource src = CsvFrameSource.FromJsonLines(File.ReadAllLines(path), 1.0, false,
                     "Recorded session " + Path.GetFileNameWithoutExtension(path));
                 if (src.RowCount == 0) { viz.LogNote("recording has no frames: " + path); return false; }
                 viz.UseSource(src);

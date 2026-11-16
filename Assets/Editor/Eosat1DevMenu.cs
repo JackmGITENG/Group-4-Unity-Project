@@ -8,7 +8,7 @@ namespace EOSAT1.EditorTools
     /// <summary>Developer conveniences (menu EOSAT1 > Dev and EOSAT1 > Build).</summary>
     public static class Eosat1DevMenu
     {
-        const string SimulateMenu = "EOSAT1/Dev/Simulate headset on desktop (mouse) in Play mode";
+        const string SimulateMenu = "EOSAT1/Dev/Simulate headset on desktop (mouse) in Play mode %#&s";
 
         /// <summary>
         /// When ticked, Play mode builds the VR rig without a headset: hold the right mouse button to turn the
@@ -73,7 +73,7 @@ namespace EOSAT1.EditorTools
         /// Windows build for a PC with Quest Link / Air Link (the PC does not need Unity). The Builds folder is
         /// ignored by git. The test kit (vr_stub.py) is copied next to the .exe so the folder is self-contained.
         /// </summary>
-        [MenuItem("EOSAT1/Build/Windows build for Quest Link (Builds\\EOSAT1_Windows)")]
+        [MenuItem("EOSAT1/Build/Windows build for Quest Link (Builds\\EOSAT1_Windows) %#&b")]
         public static void BuildWindows()
         {
             if (EditorApplication.isPlayingOrWillChangePlaymode) { Debug.LogError("EOSAT1 build: stop Play mode first."); return; }
@@ -109,10 +109,10 @@ namespace EOSAT1.EditorTools
                 + s.totalTime.TotalSeconds.ToString("0") + " s");
         }
 
-        [MenuItem("EOSAT1/Build/Run the build: 1-minute performance run (desktop, 4K-equivalent)")]
+        [MenuItem("EOSAT1/Build/Run the build: 1-minute performance run (desktop, 4K-equivalent) %#&o")]
         static void RunBuildPerf1() { RunBuild("-desktop -perf 60 -perfscale 2 -perfquit"); }
 
-        [MenuItem("EOSAT1/Build/Run the build: 10-minute performance run (desktop, 4K-equivalent)")]
+        [MenuItem("EOSAT1/Build/Run the build: 10-minute performance run (desktop, 4K-equivalent) %#&p")]
         static void RunBuildPerf10() { RunBuild("-desktop -perf 600 -perfscale 2 -perfquit"); }
 
         [MenuItem("EOSAT1/Build/Run the build (headset if available)")]

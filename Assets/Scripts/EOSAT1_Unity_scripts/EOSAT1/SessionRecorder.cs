@@ -79,6 +79,10 @@ namespace EOSAT1
             Debug.Log("EOSAT1 recorder: recording this live session to " + CurrentFile);
         }
 
+        /// <summary>Finish the file being written now (so that it can be opened for replay). A new file is
+        /// started if live frames keep arriving.</summary>
+        public void FinishFile() { Close(); }
+
         void Close()
         {
             if (writer == null) return;

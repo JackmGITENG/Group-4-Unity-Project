@@ -22,7 +22,7 @@ namespace EOSAT1
     /// Every test drives the SAME code the live display uses (VizController.ApplyFrame, FrameParser,
     /// FrameBuffer). Expected values come from plain maths on the raw CSV values, not from AxisConverter.
     /// </summary>
-    public class LpTestRunner : MonoBehaviour
+    public partial class LpTestRunner : MonoBehaviour
     {
         [Header("Wiring")]
         public VizController viz;
@@ -973,6 +973,7 @@ namespace EOSAT1
             sb.AppendLine(F("  panel opacity {0:0.00}; worst-case background (white scene) is grey {1:0.00}", VizController.PanelAlpha, bg));
             sb.AppendLine(F("  normal text (white): {0:0.0}:1   warning text: {1:0.0}:1", white, warn));
             sb.AppendLine(F("  acceptable >= 4.5:1, ideal >= 7:1  ->  {0}", (white >= 4.5 && warn >= 4.5) ? "PASS" : "FAIL"));
+            AppendVrContrast(sb);
             sb.AppendLine("  The comprehension part of Test 7 (5 people) is done on screen: use the 'Show 300 s / 2500 s / 4500 s' buttons to put the");
             sb.AppendLine("  display on the three moments of the plan, and take a screenshot with Windows (Win + Shift + S) if you need an image.");
             report = sb.ToString();
@@ -1094,6 +1095,20 @@ namespace EOSAT1
         void OnGUI()
         {
             if (!AppInfo.DebugFeatures) return;   // developer build only
+
+            // keys: F7 = run all offline tests, F8 = run the new-feature tests; both write the report to the log
+            Event key = Event.current;
+            if (key.type == EventType.KeyDown && key.keyCode == KeyCode.F7)
+            {
+                Run(RunAllOffline);
+                Debug.Log("EOSAT1 LP REPORT\n" + report);
+                key.Use();
+            }
+            else if (key.type == EventType.KeyDown && key.keyCode == KeyCode.F8)
+            {
+                RunExtended();
+                key.Use();
+            }
             if (viz != null && viz.hideInterfaceFor2D)
                 return;
 
@@ -1129,6 +1144,7 @@ namespace EOSAT1
                 if (GUILayout.Button("Test 6   LP4: four views", btn)) Run(RunFourViews);
                 if (GUILayout.Button("Test 10   LP1: Earth map orientation", btn)) Run(RunEarthMap);
                 if (GUILayout.Button("Test 7 helper: text contrast", btn)) Run(RunContrast);
+                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-17 (about 1 minute)", btn)) RunExtended();
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Show 300 s", btn)) ShowMoment(300);
                 if (GUILayout.Button("Show 2500 s", btn)) ShowMoment(2500);

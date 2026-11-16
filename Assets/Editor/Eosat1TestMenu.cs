@@ -40,6 +40,13 @@ namespace EOSAT1.EditorTools
             p.StartRun(seconds);
         }
 
+        [MenuItem("EOSAT1/Tests/Run the new-feature tests 11-17 (about 1 minute)")]
+        static void RunNew()
+        {
+            LpTestRunner r = Runner();
+            if (r != null) r.RunExtended();   // the report is written to the Console when it finishes
+        }
+
         [MenuItem("EOSAT1/Tests/Test 8 - cut the feed")]
         static void CutFeed() { LpTestRunner r = Runner(); if (r != null) r.PauseReplay(); }
 
