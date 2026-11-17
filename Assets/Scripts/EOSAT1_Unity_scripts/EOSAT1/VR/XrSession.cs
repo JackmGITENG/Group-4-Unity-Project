@@ -37,6 +37,17 @@ namespace EOSAT1
         /// <summary>Set before Play (Editor menu) or by -simvr: build the rig without a headset.</summary>
         public static bool SimulateRequested;
 
+        /// <summary>
+        /// Simulated headset only: the desktop buttons (view buttons, Info, playback bar, LP tests) are drawn on top of
+        /// the Game view and would cover the VR panels, so they are hidden there. F1 shows / hides them again.
+        /// A real headset never sees them (they are drawn on the PC monitor only).
+        /// </summary>
+        public static bool DesktopOverlayHidden
+        {
+            get { return Instance != null && Instance.CurrentMode == Mode.SimulatedHeadset && !showOverlayInSim; }
+        }
+        static bool showOverlayInSim;
+
         /// <summary>True when the view is a headset view (real or simulated): the rig exists and the VR interface is used.</summary>
         public static bool HeadsetLike
         {
@@ -254,6 +265,17 @@ namespace EOSAT1
         void Update()
         {
             if (CurrentMode != Mode.SimulatedHeadset || Head == null) return;
+            Keyboard kb = Keyboard.current;
+            if (kb != null && kb.f1Key.wasPressedThisFrame) showOverlayInSim = !showOverlayInSim;
+            if (kb != null)
+            {
+                // keyboard look (laptops without a mouse): T / G look up / down, Z / C look left / right
+                float step = 60f * Time.unscaledDeltaTime;
+                if (kb.tKey.isPressed) simPitch = Mathf.Clamp(simPitch - step, -85f, 85f);
+                if (kb.gKey.isPressed) simPitch = Mathf.Clamp(simPitch + step, -85f, 85f);
+                if (kb.zKey.isPressed) simYaw -= step;
+                if (kb.cKey.isPressed) simYaw += step;
+            }
             Mouse mouse = Mouse.current;
             if (mouse == null) return;
 
@@ -272,6 +294,16 @@ namespace EOSAT1
             RightHand.rotation = Quaternion.LookRotation((target - RightHand.position).normalized, Head.up);
             LeftHand.position = Head.position + Head.rotation * new Vector3(-0.15f, -0.25f, 0.2f);
             LeftHand.rotation = Head.rotation;
+        }
+
+        void OnGUI()
+        {
+            if (CurrentMode != Mode.SimulatedHeadset) return;
+            var s = new GUIStyle(GUI.skin.label) { fontSize = 13 };
+            s.normal.textColor = new Color(1f, 1f, 1f, 0.8f);
+            GUI.Label(new Rect(10f, Screen.height - 26f, 1000f, 22f),
+                "Simulated headset - Tab: VR menu   W/A/S/D + Enter: move and press in the menu   Esc: back   right mouse or T/G/Z/C: look   F1: "
+                + (showOverlayInSim ? "hide" : "show") + " the desktop buttons", s);
         }
 
         // ------------------------------------------------------------------ comfort fade

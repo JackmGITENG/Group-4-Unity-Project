@@ -15,7 +15,8 @@ namespace EOSAT1
     ///   Views   the five viewpoints, closer / further, move round the spacecraft, re-centre
     ///   Time    pause, step, restart, speed, the timeline bar, back to live, recorded sessions
     ///   Show    switch each extra on or off (axes, arrows, orbit line, panels, stars), or all at once
-    ///   Info    language, the controls page, the data link (address and port), the frame-rate test
+    ///   Info    language, the controls page, the data link (address and port), the frame-rate test,
+    ///           the axis names (client or ICD), and the deployment-request page when the request channel is on
     ///
     /// It only calls methods that already exist elsewhere (through VrInterface); it holds no state of its own
     /// beyond which page is open. Texts come from Loc, so the whole menu switches language at once.
@@ -25,7 +26,7 @@ namespace EOSAT1
         public const float Width = 1000f, Height = 760f;
         const float Margin = 24f, PageY = 128f, PageW = Width - 2f * Margin, PageH = Height - PageY - Margin;
 
-        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink }
+        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink, Requests }
 
         VrInterface ui;
         Canvas canvas;
@@ -67,7 +68,7 @@ namespace EOSAT1
         public void Back()
         {
             if (page == Page.Recordings) Show(Page.Time);
-            else if (page == Page.Help || page == Page.DataLink) Show(Page.Info);
+            else if (page == Page.Help || page == Page.DataLink || page == Page.Requests) Show(Page.Info);
             else SetOpen(false);
         }
 
@@ -86,7 +87,7 @@ namespace EOSAT1
         static Page TabOf(Page p)
         {
             if (p == Page.Recordings) return Page.Time;
-            if (p == Page.Help || p == Page.DataLink) return Page.Info;
+            if (p == Page.Help || p == Page.DataLink || p == Page.Requests) return Page.Info;
             return p;
         }
 
@@ -124,6 +125,7 @@ namespace EOSAT1
             BuildRecordings(NewPage(Page.Recordings));
             BuildHelp(NewPage(Page.Help));
             BuildDataLink(NewPage(Page.DataLink));
+            BuildRequests(NewPage(Page.Requests));
 
             focusFrame = VrUi.FocusFrame(t);
             Relabel();
@@ -339,6 +341,17 @@ namespace EOSAT1
             Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "data_link", () => Show(Page.DataLink));
             VrButton perf = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => { if (ui.perf != null && !ui.perf.Running) ui.perf.StartRun(600f); });
 
+            // axis names: an open question for the client, so both stay one press away (saved for next time)
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            VrButton axes = Btn(p, 0, y, 2f * w3 + VrUi.Gap, VrUi.ButtonHeight, null, () =>
+            {
+                bool icd = AxisConvention.Display != AxisConvention.Kind.Icd;
+                AxisConvention.Use(icd ? AxisConvention.Kind.Icd : AxisConvention.Kind.ClientNov10);
+                AppSettings.Current.axes = icd ? "icd" : "client";
+                AppSettings.Current.Save();
+            });
+            VrButton requests = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
+
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
 
@@ -350,6 +363,8 @@ namespace EOSAT1
                 PerfRecorder pr = ui.perf;
                 perf.Label = pr != null && pr.Running ? Loc.T("perf_running", pr.Elapsed, pr.Duration) : Loc.T("perf_start");
                 perf.SetActive(pr != null && pr.Running);
+                axes.Label = Loc.T("axes_btn", Loc.T(AxisConvention.Display == AxisConvention.Kind.Icd ? "axes_icd" : "axes_client"));
+                requests.SetDisabled(ui.viz.Requests == null);
 
                 var sb = new System.Text.StringBuilder(300);
                 IFrameSource src = ui.viz.Source;
@@ -461,6 +476,102 @@ namespace EOSAT1
                 IFrameSource src = viz.Source;
                 msg.text = (src != null ? Loc.T("dl_now", src.Description) + "\n" + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected") + "\n" : "") + linkMessage;
             });
+        }
+
+        // ------------------------------------------------------------------ Requests (ICD issue 2, channel 3)
+
+        string armedRequest;          // picked, waiting for Confirm (DC40: never sent on a single press)
+        float armedAt;
+        string requestMessage = "";
+        const float ConfirmWindowSeconds = 10f;
+
+        void BuildRequests(RectTransform p)
+        {
+            Txt(p, 0, 0, PageW, 76f, "rq_title", VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+
+            float w4 = (PageW - 3f * VrUi.Gap) / 4f, y = 84f;
+            var pick = new VrButton[RequestClient.Names.Length];
+            for (int i = 0; i < pick.Length; i++)
+            {
+                string name = RequestClient.Names[i];   // the ICD names, sent unchanged
+                pick[i] = Btn(p, i * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, name, () =>
+                {
+                    armedRequest = name;
+                    armedAt = Time.unscaledTime;
+                    requestMessage = "";
+                });
+            }
+            firstControl[Page.Requests] = pick[0].gameObject;
+
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            float cw = PageW - 240f - VrUi.Gap;
+            VrButton confirm = Btn(p, 0, y, cw, VrUi.ButtonHeight, null, ConfirmRequest);
+            Btn(p, cw + VrUi.Gap, y, 240f, VrUi.ButtonHeight, "rq_cancel", () => { armedRequest = null; requestMessage = ""; });
+
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            float listH = PageH - y - VrUi.ButtonHeight - VrUi.Gap;
+            TextMeshProUGUI list = Txt(p, 0, y, PageW, listH, null, VrUi.SmallText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => { armedRequest = null; Show(Page.Info); });
+
+            refreshers.Add(() =>
+            {
+                if (page != Page.Requests) return;
+                RequestClient rc = ui.viz.Requests;
+                if (armedRequest != null && Time.unscaledTime - armedAt > ConfirmWindowSeconds) armedRequest = null;
+                for (int i = 0; i < pick.Length; i++)
+                {
+                    pick[i].SetActive(armedRequest == RequestClient.Names[i]);
+                    pick[i].SetDisabled(rc == null);
+                }
+                confirm.Label = armedRequest != null ? Loc.T("rq_confirm", Loc.T(armedRequest)) : Loc.T("rq_pick");
+                confirm.SetDisabled(armedRequest == null || rc == null);
+
+                var sb = new System.Text.StringBuilder(400);
+                if (rc == null) sb.AppendLine(Loc.T("rq_off"));
+                else
+                {
+                    sb.AppendLine(Loc.T("dl_now", rc.Description) + "  -  " + Loc.T(rc.Connected ? "dl_connected" : "dl_not_connected"));
+                    if (armedRequest != null)
+                        sb.AppendLine(Loc.T("rq_armed", Loc.T(armedRequest)));
+                    if (requestMessage.Length > 0) sb.AppendLine(requestMessage);
+                    List<RequestClient.Entry> entries = rc.Snapshot();
+                    if (entries.Count == 0) sb.AppendLine(Loc.T("rq_none"));
+                    for (int i = Math.Max(0, entries.Count - 4); i < entries.Count; i++)
+                    {
+                        RequestClient.Entry e = entries[i];
+                        sb.Append(e.Id.Length > 0 ? e.Id : "--").Append("  ").Append(Loc.T(e.Request)).Append("  ").Append(e.State);
+                        if (e.TcSeq >= 0) sb.Append("  (tc_seq ").Append(e.TcSeq.ToString(CultureInfo.InvariantCulture)).Append(")");
+                        if (e.Duplicate) sb.Append("  (duplicate)");
+                        if (e.Note.Length > 0) sb.Append("  - ").Append(e.Note);
+                        sb.AppendLine();
+                    }
+                    sb.Append(Loc.T("rq_sent_note"));
+                }
+                list.text = sb.ToString();
+            });
+        }
+
+        void ConfirmRequest()
+        {
+            RequestClient rc = ui.viz.Requests;
+            if (rc == null || armedRequest == null || Time.unscaledTime - armedAt > ConfirmWindowSeconds)
+            {
+                ui.viz.LogNote("request: Confirm pressed with nothing picked (or more than 10 s after picking)");
+                armedRequest = null;
+                requestMessage = Loc.T("rq_pick");
+                return;
+            }
+            if (ui.viz.Health.Level != HealthLevel.Ok)            // DC40: nothing is sent while the data warning shows
+            {
+                ui.viz.LogNote("request " + armedRequest + ": not sent (data warning showing)");
+                requestMessage = Loc.T("rq_blocked_warn");
+                armedRequest = null;
+                return;
+            }
+            string why = rc.TrySend(armedRequest, "from the EOSAT-1 VR headset");
+            requestMessage = why == null ? Loc.T("rq_sent_ok") : Loc.T(why);
+            ui.viz.LogNote("request " + armedRequest + ": " + (why == null ? "sent on " + rc.Description : "not sent (" + why + ")"));
+            armedRequest = null;
         }
 
         void Type(string key)

@@ -37,8 +37,10 @@ namespace EOSAT1
         public Vector3 hingePyAxis = Vector3.right;
         [Tooltip("Same for the -Y wing. Often the opposite sign of the +Y wing.")]
         public Vector3 hingeMyAxis = Vector3.left;
-        [Tooltip("Hinge angle when fully deployed (from the Onshape revolute mates). 180 until the real value is known.")]
-        public float wingDeployedAngleDeg = 180f;
+        [Tooltip("Hinge angle when fully deployed. ICD smo-vr/1 issue 2, section 6b: the wings are fixed flaps hinged at the " +
+                 "zenith (-Z) edge of each long side; hinge angle = 90 x deploy fraction (0 = folded down the side, " +
+                 "90 = level with the top deck, cells facing zenith). They never rotate after that.")]
+        public float wingDeployedAngleDeg = 90f;
         [Tooltip("Direction the antenna moves OUT, in the axes shown in the slider's Position fields, e.g. (0,0,1).")]
         public Vector3 antennaOutDirection = Vector3.forward;
         [Tooltip("How far the antenna slides out, in real metres.")]

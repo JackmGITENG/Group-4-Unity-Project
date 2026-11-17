@@ -280,7 +280,6 @@ namespace EOSAT1
             Put(o, "deploy.wing_py.fraction", Num(idx, c, "deploy_wing_py_fraction"));
             Put(o, "deploy.wing_my.state", Str(idx, c, "deploy_wing_my_state"));
             Put(o, "deploy.wing_my.fraction", Num(idx, c, "deploy_wing_my_fraction"));
-            Put(o, "deploy.sada_angle_deg", Num(idx, c, "deploy_sada_angle_deg"));
             Put(o, "deploy.antenna.state", Str(idx, c, "deploy_antenna_state"));
             Put(o, "deploy.antenna.deployed", Bool(idx, c, "deploy_antenna_deployed"));
             Put(o, "deploy.antenna.sensor", Str(idx, c, "deploy_antenna_sensor"));
@@ -289,6 +288,25 @@ namespace EOSAT1
             Put(o, "mission.phase", Str(idx, c, "mission_phase"));
             Put(o, "mission.in_contact", Bool(idx, c, "mission_in_contact"));
             Put(o, "mission.ground_station", Str(idx, c, "mission_ground_station"));
+
+            // channel-2 power columns (sample_vr_power.csv, ICD section 5a). Absent in sample_vr_frames.csv, so nothing
+            // is added there. power_wings_sada_angle_deg is DO NOT USE and is not copied.
+            Put(o, "power.bus_voltage_v", Num(idx, c, "power_bus_voltage_v"));
+            Put(o, "power.generated_w", Num(idx, c, "power_generated_w"));
+            Put(o, "power.consumed_w", Num(idx, c, "power_consumed_w"));
+            Put(o, "power.net_w", Num(idx, c, "power_net_w"));
+            foreach (string w in new[] { "wing_py", "wing_my" })
+            {
+                Put(o, "power.wings." + w + ".current_a", Num(idx, c, "power_wings_" + w + "_current_a"));
+                Put(o, "power.wings." + w + ".power_w", Num(idx, c, "power_wings_" + w + "_power_w"));
+                Put(o, "power.wings." + w + ".deployed", Bool(idx, c, "power_wings_" + w + "_deployed"));
+            }
+            Put(o, "power.battery.soc_pct", Num(idx, c, "power_battery_soc_pct"));
+            Put(o, "power.battery.voltage_v", Num(idx, c, "power_battery_voltage_v"));
+            Put(o, "power.battery.current_a", Num(idx, c, "power_battery_current_a"));
+            Put(o, "power.battery.charging", Bool(idx, c, "power_battery_charging"));
+            Put(o, "power.battery.temp_c", Num(idx, c, "power_battery_temp_c"));
+            Put(o, "power.load_shed_stage", Num(idx, c, "power_load_shed_stage"));
 
             return o.ToString(Newtonsoft.Json.Formatting.None);
         }

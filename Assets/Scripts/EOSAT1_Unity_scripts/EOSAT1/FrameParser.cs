@@ -16,6 +16,21 @@ namespace EOSAT1
     }
 
     /// <summary>
+    /// The optional "power" block that ICD issue 2 adds on channel 2 (section 5a). Display only: nothing in the 3-D
+    /// scene depends on it. power.wings.sada_angle_deg is DO NOT USE for the VR project and is not read.
+    /// </summary>
+    public class PowerData
+    {
+        public float BusVoltageV, GeneratedW, ConsumedW, NetW;   // V, W (net positive = charging)
+        public bool HasWings;
+        public float WingPyW, WingMyW, WingPyA, WingMyA;          // smo-vr/1 axes: wing_py = the wing drawn on +Y
+        public bool HasBattery;
+        public float BatterySocPct, BatteryVoltageV, BatteryCurrentA, BatteryTempC;
+        public bool BatteryCharging;
+        public int LoadShedStage = -1;                            // 0-3, -1 = not in the data
+    }
+
+    /// <summary>
     /// One validated "state" frame. Vectors/quaternion are RAW simulator (ECI) values.
     /// Run them through AxisConverter before using them in the scene.
     /// </summary>
@@ -36,7 +51,8 @@ namespace EOSAT1
         public DeployInfo WingPy;
         public DeployInfo WingMy;
         public DeployInfo Antenna;
-        public float SadaAngleDeg;
+        // deploy.sada_angle_deg is DO NOT USE (ICD issue 2, section 6b): it stays in the data but is not read.
+        public PowerData Power;           // channel 2 only (ICD section 5a); null when the frame has no power block
 
         public string AocsMode = "";
 
@@ -180,13 +196,11 @@ namespace EOSAT1
             f.WingMy = Deploy(Opt(r, "deploy.wing_my"), true);
             f.Antenna = Deploy(Opt(r, "deploy.antenna"), false);
 
-            JToken sada = Opt(r, "deploy.sada_angle_deg");
-            if (sada != null) f.SadaAngleDeg = Num(sada, "deploy.sada_angle_deg");
-
             JToken aocs = Opt(r, "attitude.aocs_mode");
             if (aocs != null) f.AocsMode = aocs.ToString();
 
             ReadStatus(r, f);
+            ReadPower(r, f);
 
             return f;
         }
@@ -224,6 +238,47 @@ namespace EOSAT1
             if (contact != null && contact.Type == JTokenType.Boolean) { f.HasContact = true; f.InContact = (bool)contact; }
             JToken out_ = Opt(r, "deploy.antenna.deployed");
             if (out_ != null && out_.Type == JTokenType.Boolean) { f.HasAntennaDeployed = true; f.AntennaDeployed = (bool)out_; }
+        }
+
+        /// <summary>
+        /// The channel-2 power block (ICD section 5a). Optional and display only: a missing or badly typed block
+        /// leaves Power null and never makes the frame Bad.
+        /// </summary>
+        static void ReadPower(JObject r, StateFrame f)
+        {
+            if (!(Opt(r, "power") is JObject)) return;
+            double gen;
+            if (!TryNum(Opt(r, "power.generated_w"), out gen)) return;
+            var p = new PowerData { GeneratedW = (float)gen };
+            double v;
+            if (TryNum(Opt(r, "power.bus_voltage_v"), out v)) p.BusVoltageV = (float)v;
+            if (TryNum(Opt(r, "power.consumed_w"), out v)) p.ConsumedW = (float)v;
+            if (TryNum(Opt(r, "power.net_w"), out v)) p.NetW = (float)v; else p.NetW = p.GeneratedW - p.ConsumedW;
+
+            double py, my;
+            if (TryNum(Opt(r, "power.wings.wing_py.power_w"), out py) && TryNum(Opt(r, "power.wings.wing_my.power_w"), out my))
+            {
+                p.HasWings = true;
+                p.WingPyW = (float)py;
+                p.WingMyW = (float)my;
+                if (TryNum(Opt(r, "power.wings.wing_py.current_a"), out v)) p.WingPyA = (float)v;
+                if (TryNum(Opt(r, "power.wings.wing_my.current_a"), out v)) p.WingMyA = (float)v;
+            }
+
+            double soc;
+            if (TryNum(Opt(r, "power.battery.soc_pct"), out soc))
+            {
+                p.HasBattery = true;
+                p.BatterySocPct = (float)soc;
+                if (TryNum(Opt(r, "power.battery.voltage_v"), out v)) p.BatteryVoltageV = (float)v;
+                if (TryNum(Opt(r, "power.battery.current_a"), out v)) p.BatteryCurrentA = (float)v;
+                if (TryNum(Opt(r, "power.battery.temp_c"), out v)) p.BatteryTempC = (float)v;
+                JToken ch = Opt(r, "power.battery.charging");
+                p.BatteryCharging = ch != null && ch.Type == JTokenType.Boolean ? (bool)ch : p.BatteryCurrentA > 0f;
+            }
+
+            if (TryNum(Opt(r, "power.load_shed_stage"), out v) && v >= 0 && v <= 3) p.LoadShedStage = (int)v;
+            f.Power = p;
         }
 
         static bool TryNum(JToken t, out double value)

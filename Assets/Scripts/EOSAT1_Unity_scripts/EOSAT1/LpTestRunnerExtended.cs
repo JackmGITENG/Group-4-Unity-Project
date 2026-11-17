@@ -24,6 +24,8 @@ namespace EOSAT1
     ///   Test 16  time controls on a recorded file; a user pause is not a data warning   (G8)
     ///   Test 17  live link: a feed served inside the Editor on 127.0.0.1, with bad lines, a silent
     ///            period and a dropped connection; recording and replay of the session    (G8, G9)
+    ///   Test 18  ICD issue 2: fixed-flap hinge angle = 90 x fraction (section 6b); the channel-2 power block is
+    ///            read and changes nothing else (section 5a); DO NOT USE fields are tolerated   (DC14, DC15, DC33)
     ///
     /// Like the original tests they drive the same code the display uses, and expected values come from
     /// plain maths on the raw CSV cells. Tests 16 and 17 take real time (about a minute together).
@@ -44,7 +46,7 @@ namespace EOSAT1
             var all = new StringBuilder();
             try
             {
-                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable };
+                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable, RunIssue2 };
                 foreach (Action t in quick)
                 {
                     Run(t);
@@ -390,6 +392,69 @@ namespace EOSAT1
             }
             sb.AppendLine(F("  texts: {0}; without both languages: {1}  ->  {2}", keys, missing, Verdict(missing == 0)));
             sb.AppendLine("  The French wording is a draft and still needs a person to review it.");
+            report = sb.ToString();
+        }
+
+        // ------------------------------------------------------------------ test 18
+
+        // the power block printed in ICD issue 2, section 5a (with all six faces filled in)
+        const string IcdPowerBlock =
+            ",\"power\":{\"bus_voltage_v\":30.4,\"generated_w\":61.8,\"consumed_w\":38.2,\"net_w\":23.6," +
+            "\"wings\":{\"wing_py\":{\"current_a\":0.86,\"power_w\":26.1,\"deployed\":true},\"wing_my\":{\"current_a\":0.86,\"power_w\":26.1,\"deployed\":true},\"sada_angle_deg\":-48.2}," +
+            "\"body_faces\":{\"px\":{\"current_a\":0.0,\"power_w\":0.0},\"mx\":{\"current_a\":0.0,\"power_w\":0.0},\"py\":{\"current_a\":0.0,\"power_w\":0.0}," +
+            "\"my\":{\"current_a\":0.0,\"power_w\":0.0},\"pz\":{\"current_a\":0.0,\"power_w\":0.0},\"mz\":{\"current_a\":0.31,\"power_w\":9.6}}," +
+            "\"strings\":{\"a\":{\"voltage_v\":28.2,\"current_a\":1.05,\"enabled\":true},\"b\":{\"voltage_v\":28.2,\"current_a\":1.0,\"enabled\":true}}," +
+            "\"battery\":{\"soc_pct\":74.6,\"voltage_v\":31.1,\"current_a\":0.76,\"charging\":true,\"temp_c\":15.2},\"load_shed_stage\":0}," +
+            "\"x_future_field\":{\"note\":\"ignore fields you do not know\"}}";
+
+        void RunIssue2()
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("LP3  TEST 18 - ICD issue 2: fixed flaps, power block, DO NOT USE fields (DC14, DC15, DC33)");
+            bool all = true;
+
+            // 1. fixed flaps: hinge angle = 90 x deploy fraction (section 6b)
+            SpacecraftModel sm = viz != null ? viz.spacecraftModel : FindAnyObjectByType<SpacecraftModel>();
+            if (sm == null) { sb.AppendLine("  flap angle: no SpacecraftModel in the scene  ->  FAIL"); all = false; }
+            else
+            {
+                bool angleOk = Mathf.Abs(sm.WingDeployedAngle - 90f) < 0.01f;
+                all &= angleOk;
+                sb.AppendLine(F("  deployed hinge angle in the scene: {0:0.#} deg (must be 90)  ->  {1}", sm.WingDeployedAngle, Verdict(angleOk)));
+                foreach (float k in new[] { 0f, 0.43f, 1f })
+                    sb.AppendLine(F("    fraction {0:0.00} -> hinge {1:0.0} deg (ICD: {2:0.0})", k, k * sm.WingDeployedAngle, 90f * k));
+                sb.AppendLine("  Still to check by eye: at 90 deg each wing is level with the top (zenith) deck, cells facing zenith,");
+                sb.AppendLine("  on the side away from the camera; compare with 'python3 vr_test.py watch' (flaps +Y / -Y deg).");
+            }
+
+            // 2. the ICD example frame with and without the channel-2 power block
+            StateFrame plain, powered;
+            string e1, e2;
+            ParseKind k1 = FrameParser.Parse(IcdExampleLine, out plain, out e1);
+            string poweredLine = IcdExampleLine.Substring(0, IcdExampleLine.Length - 1) + IcdPowerBlock;
+            ParseKind k2 = FrameParser.Parse(poweredLine, out powered, out e2);
+            bool parsedOk = k1 == ParseKind.State && k2 == ParseKind.State;
+            all &= parsedOk;
+            sb.AppendLine(F("  ICD example frame parses with deploy.sada_angle_deg in it: {0}; with power block + unknown field: {1}  ->  {2}",
+                k1, k2, Verdict(parsedOk)));
+            if (parsedOk)
+            {
+                bool noPowerOnCh1 = plain.Power == null;
+                PowerData p = powered.Power;
+                bool valuesOk = p != null && Mathf.Abs(p.GeneratedW - 61.8f) < 1e-3f && Mathf.Abs(p.ConsumedW - 38.2f) < 1e-3f
+                    && p.HasWings && Mathf.Abs(p.WingPyW - 26.1f) < 1e-3f && Mathf.Abs(p.WingMyW - 26.1f) < 1e-3f
+                    && p.HasBattery && Mathf.Abs(p.BatterySocPct - 74.6f) < 1e-3f && p.BatteryCharging && p.LoadShedStage == 0;
+                bool sameScene = plain.Seq == powered.Seq && plain.QBodyToEci == powered.QBodyToEci && plain.PosEciKm == powered.PosEciKm
+                    && plain.WingPy.Fraction == powered.WingPy.Fraction && plain.WingMy.Fraction == powered.WingMy.Fraction
+                    && plain.Antenna.State == powered.Antenna.State && plain.InEclipse == powered.InEclipse;
+                all &= noPowerOnCh1 && valuesOk && sameScene;
+                sb.AppendLine(F("  channel-1 frame has no power data: {0}", Verdict(noPowerOnCh1)));
+                sb.AppendLine(F("  power read: generated {0:0.0} W, used {1:0.0} W, wing +Y {2:0.0} W, wing -Y {3:0.0} W, battery {4:0.0} %  ->  {5}",
+                    p != null ? p.GeneratedW : 0f, p != null ? p.ConsumedW : 0f, p != null ? p.WingPyW : 0f, p != null ? p.WingMyW : 0f,
+                    p != null ? p.BatterySocPct : 0f, Verdict(valuesOk)));
+                sb.AppendLine(F("  everything else in the frame is the same with or without the power block: {0}", Verdict(sameScene)));
+            }
+            sb.AppendLine(F("  overall  ->  {0}", Verdict(all)));
             report = sb.ToString();
         }
 

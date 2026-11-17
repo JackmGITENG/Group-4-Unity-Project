@@ -1109,7 +1109,7 @@ namespace EOSAT1
                 RunExtended();
                 key.Use();
             }
-            if (viz != null && viz.hideInterfaceFor2D)
+            if ((viz != null && viz.hideInterfaceFor2D) || XrSession.DesktopOverlayHidden)
                 return;
 
             int fs = Mathf.Clamp(Mathf.RoundToInt(Screen.height / 38f), 10, 16);
@@ -1144,7 +1144,8 @@ namespace EOSAT1
                 if (GUILayout.Button("Test 6   LP4: four views", btn)) Run(RunFourViews);
                 if (GUILayout.Button("Test 10   LP1: Earth map orientation", btn)) Run(RunEarthMap);
                 if (GUILayout.Button("Test 7 helper: text contrast", btn)) Run(RunContrast);
-                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-17 (about 1 minute)", btn)) RunExtended();
+                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-18 (about 1 minute)", btn)) RunExtended();
+                if (GUILayout.Button("Test 18   ICD issue 2: fixed flaps, power block", btn)) Run(RunIssue2);
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Show 300 s", btn)) ShowMoment(300);
                 if (GUILayout.Button("Show 2500 s", btn)) ShowMoment(2500);

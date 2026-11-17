@@ -89,6 +89,14 @@ namespace EOSAT1
         public string teamName = "Artemis3-GP4";
 
         IFrameSource source;
+        // ICD issue-2 extras, both OFF unless a port is set in the settings / command line (see AppSettings)
+        TcpFrameSource powerSource;          // channel 2: only its power block is used; frames and status stay on channel 1
+        PowerData latestPower;
+        double latestPowerAt = double.NegativeInfinity;
+        /// <summary>Channel-3 deployment requests (null when off). The flight director decides; nothing is commanded here.</summary>
+        public RequestClient Requests { get; private set; }
+        /// <summary>The channel-2 link, or null when the power channel is off.</summary>
+        public IFrameSource PowerSource { get { return powerSource; } }
         readonly FrameBuffer buffer = new FrameBuffer();
         readonly HealthMonitor health = new HealthMonitor();
         readonly List<string> healthEvents = new List<string>();
@@ -164,6 +172,7 @@ namespace EOSAT1
             frozen = null;
             havePose = false;
             source.Start();
+            StartExtras();
             LogNote("data source: " + source.Description);
             if (SourceChanged != null) SourceChanged();
         }
@@ -267,9 +276,57 @@ namespace EOSAT1
                 return;
             }
 
-            health.Team = teamName;
+            health.Team = CleanTeam(!string.IsNullOrEmpty(st.team) ? st.team : teamName);
             health.IsDeploymentShown = spacecraftModel != null;
+            if (st.axes == "icd") AxisConvention.Use(AxisConvention.Kind.Icd);              // open question: no new default here
+            else if (st.axes == "client") AxisConvention.Use(AxisConvention.Kind.ClientNov10);
             source.Start();
+            StartExtras();
+        }
+
+        /// <summary>The team name as sent on the wire: at most 32 characters, no quotes or backslashes.</summary>
+        public static string CleanTeam(string t)
+        {
+            t = (t ?? "").Replace("\"", "").Replace("\\", "").Trim();
+            return t.Length > 32 ? t.Substring(0, 32) : t;
+        }
+
+        /// <summary>(Re)start the channel-2 power reader and the channel-3 request link from the settings.</summary>
+        void StartExtras()
+        {
+            AppSettings st = AppSettings.Current;
+            if (powerSource != null) { powerSource.Dispose(); powerSource = null; }
+            latestPower = null;
+            if (st.powerPort > 0 && source is TcpFrameSource)
+            {
+                powerSource = new TcpFrameSource(host, st.powerPort);
+                powerSource.Start();
+                LogNote("power channel: " + powerSource.Description);
+            }
+
+            string rqHost = !string.IsNullOrEmpty(st.requestHost) ? st.requestHost : host;
+            if (st.requestPort > 0)
+            {
+                if (Requests == null || Requests.Host != rqHost || Requests.Port != st.requestPort)
+                {
+                    if (Requests != null) Requests.Dispose();
+                    Requests = new RequestClient(rqHost, st.requestPort, health.Team);
+                    Requests.Start();
+                    LogNote("request channel: " + Requests.Description);
+                }
+            }
+            else if (Requests != null) { Requests.Dispose(); Requests = null; }
+        }
+
+        /// <summary>
+        /// Power to show with this frame: its own power block (sample_vr_power.csv, or a channel-2 recording), otherwise
+        /// the newest block from the channel-2 link if it is under 5 s old. Null = no power data.
+        /// </summary>
+        public PowerData PowerFor(StateFrame f)
+        {
+            if (f != null && f.Power != null) return f.Power;
+            if (latestPower != null && Clock.Now() - latestPowerAt < 5.0) return latestPower;
+            return null;
         }
 
         void Update()
@@ -283,6 +340,9 @@ namespace EOSAT1
                 buffer.Push(f);
                 if (FrameReceived != null) FrameReceived(f);
             }
+            if (powerSource != null)
+                while (powerSource.TryDequeue(out f))
+                    if (f.Power != null) { latestPower = f.Power; latestPowerAt = Clock.Now(); }
 
             // 2. put a pose on screen: a frozen frame (tests), a reviewed moment, or the interpolated live pose
             ScenePose pose;
@@ -593,7 +653,7 @@ namespace EOSAT1
 
         void OnGUI()
         {
-            if (source == null || hideInterfaceFor2D) return;
+            if (source == null || hideInterfaceFor2D || XrSession.DesktopOverlayHidden) return;
 
             Event e = Event.current;
             if (e != null && e.type == EventType.KeyDown && e.keyCode == KeyCode.I)
@@ -716,6 +776,8 @@ namespace EOSAT1
         void OnDestroy()
         {
             if (source != null) source.Dispose();
+            if (powerSource != null) powerSource.Dispose();
+            if (Requests != null) Requests.Dispose();
         }
     }
 }

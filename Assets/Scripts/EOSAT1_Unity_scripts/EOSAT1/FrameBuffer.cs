@@ -11,7 +11,6 @@ namespace EOSAT1
         public Vector3 SunDir;         // unit vector towards the Sun
         public float WingPyFraction;   // 0..1
         public float WingMyFraction;   // 0..1
-        public float SadaAngleDeg;
     }
 
     /// <summary>
@@ -118,7 +117,6 @@ namespace EOSAT1
             p.SunDir = sun.sqrMagnitude > 1e-6f ? sun.normalized : to.SunDir;
             p.WingPyFraction = Mathf.Lerp(from.WingPyFraction, to.WingPyFraction, k);
             p.WingMyFraction = Mathf.Lerp(from.WingMyFraction, to.WingMyFraction, k);
-            p.SadaAngleDeg = Mathf.Lerp(from.SadaAngleDeg, to.SadaAngleDeg, k);
             return p;
         }
 
@@ -131,7 +129,6 @@ namespace EOSAT1
             p.SunDir = AxisConverter.Vec(f.SunDirEci).normalized;
             p.WingPyFraction = f.WingPy.Fraction;
             p.WingMyFraction = f.WingMy.Fraction;
-            p.SadaAngleDeg = f.SadaAngleDeg;
             return p;
         }
     }

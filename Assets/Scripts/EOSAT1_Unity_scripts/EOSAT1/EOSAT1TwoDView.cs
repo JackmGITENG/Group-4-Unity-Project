@@ -171,7 +171,7 @@ namespace EOSAT1
 
         private void OnGUI()
         {
-            if (viz == null)
+            if (viz == null || (!viewOpen && XrSession.DesktopOverlayHidden))
                return;
 
             int oldDepth = GUI.depth;

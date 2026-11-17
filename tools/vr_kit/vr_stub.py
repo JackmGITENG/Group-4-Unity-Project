@@ -1,36 +1,44 @@
 #!/usr/bin/env python3
-"""EOSAT-1 VR test stub — serves the smo-vr/1 interface without the simulator.
+"""vr_stub.py — a stand-in for the simulator's VR stream (interface smo-vr/1).
 
-Stand-alone, standard library only (Python 3.8+). Copy this one file to any
-laptop and every VR team can develop against the SAME data the real
-simulator produces (docs/VR_INTERFACE_ICD.md).
+Use this to build and test a VR headset client WITHOUT the full simulator.
+It speaks exactly the protocol in docs/VR_INTERFACE_ICD.md: the same
+``hello`` and ``state`` messages, on the same ports, and it listens for the
+same optional ``status`` line. Code that works against this stub works
+against the real simulator on demo day.
 
-What it does
-  * serves smo-vr/1 over TCP (newline-delimited JSON, default port 8100) and
-    WebSocket (default port 8101, path /vr) — the simulator's two transports
-  * generates a scripted, physically consistent one-orbit story: tumbling
-    after separation -> detumble -> antenna deployment -> nadir acquisition
-    -> both solar wings deploy -> eclipse -> an off-nadir imaging slew
-  * or replays a recorded file (--replay FILE.ndjson), e.g. the sample file
-    or a recording made from the real simulator with vr_client_example.py
-  * records every reply a headset sends back (the optional status line) to a
-    .jsonl log, and prints a live link table
-  * --chaos deliberately misbehaves (bad lines, unknown fields, stalls,
-    duplicate frames) so you can prove your client is robust
-  * --write-sample DIR writes the flat sample files (NDJSON + CSV)
+Python 3.8 or newer, standard library only: copy this one file anywhere.
 
-Examples
-  python3 vr_stub.py                       # story, real time, 1 Hz (like the sim)
-  python3 vr_stub.py --speed 10 --rate 10  # 10x faster, smooth 10 Hz frames
-  python3 vr_stub.py --story nominal       # skip LEOP, start deployed + nadir
-  python3 vr_stub.py --replay sample_vr_frames.ndjson
-  python3 vr_stub.py --chaos
-  python3 vr_stub.py --write-sample .
+    python3 vr_stub.py                        # real time, 1 frame/s (like the simulator)
+    python3 vr_stub.py --speed 10 --rate 10   # faster story, smoother frames
+    python3 vr_stub.py --story nominal        # skip LEOP: deployed and nadir-pointing
+    python3 vr_stub.py --replay sample_vr_frames.ndjson --speed 5
+    python3 vr_stub.py --chaos                # bad lines, stalls, duplicates: be robust!
+    python3 vr_stub.py --write-sample .       # regenerate the sample files
 
-The synthetic orbit is a circular orbit with EOSAT-1's TLE elements (98 deg,
-RAAN 120 deg, 15.24 rev/day, epoch 2026-08-20T12:00Z), the simulator's own
-sun and sidereal-time formulas, and a cylindrical Earth shadow. The LEOP
-timeline is COMPRESSED (the real separation timer alone is 30 min).
+Then connect to <this-machine>:8100 (TCP, one JSON object per line) or
+ws://<this-machine>:8101/vr (WebSocket, one JSON object per message).
+
+How the file is organised (read it top to bottom):
+
+1. Protocol constants, ``build_hello`` and ``parse_client_message`` — copies
+   of the simulator's (smo_simulator/vr_bridge.py). A test checks they stay
+   identical.
+2. A little vector and quaternion maths (no numpy).
+3. The "world": a circular sun-synchronous orbit, the Sun, Earth rotation,
+   eclipse and ground-station visibility.
+4. ``Story`` — a scripted, compressed LEOP: tumbling after separation,
+   detumble, antenna and wing deployment, nadir pointing, an imaging slew.
+   ``Story.body(t, tick)`` gives the ``state`` message for story time t.
+5. Flat files: ``write_sample`` writes sample_vr_frames.ndjson and .csv.
+6. The servers: TCP, a minimal WebSocket server, the status-line monitor,
+   replay and chaos mode.
+7. ``main`` — the command line.
+
+Frames (ICD section 6): ECI is Earth-centred inertial, km. The body frame is
++X along-track, +Y cross-track (the +Y wing and the solar-array drive axis),
++Z nadir (the imager faces Earth), -Z zenith. ``q_body_to_eci`` is
+[x, y, z, w], scalar last, and rotates body vectors into ECI.
 """
 from __future__ import annotations
 
@@ -43,44 +51,50 @@ import json
 import math
 import os
 import random
-import struct
 import sys
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+
+# ═════════════════════════════════════════════════════════════════════════
+#  1. Protocol (identical to smo_simulator/vr_bridge.py)
+# ═════════════════════════════════════════════════════════════════════════
 
 SCHEMA = "smo-vr/1"
 DEFAULT_TCP_PORT = 8100
 DEFAULT_WS_PORT = 8101
-KEEPALIVE_S = 1.0
-SILENT_AFTER_S = 5.0
-MAX_LINE_BYTES = 4096
+DEFAULT_MAX_RATE_HZ = 10.0
+DEFAULT_POWER_TCP_PORT = 8102      # the same frames plus a "power" block (ICD §5a)
+DEFAULT_POWER_WS_PORT = 8103
+DEFAULT_REQUEST_TCP_PORT = 8104    # command requests (ICD §7a)
+DEFAULT_REQUEST_WS_PORT = 8105
+REQUESTS = {   # name -> what the flight director would be asked to send (spacecraft axes)
+    "deploy_antenna": "Deploy the antenna",
+    "deploy_wing_py": "Deploy solar wing -Y (the headset's +Y wing)",
+    "deploy_wing_my": "Deploy solar wing +Y (the headset's -Y wing)",
+    "deploy_both_wings": "Deploy both solar wings",
+}
+POWER_FIELDS = (
+    "power: bus_voltage_v; generated_w, consumed_w, net_w (W); wings.wing_py/wing_my "
+    "{current_a, power_w, deployed}, wings.sada_angle_deg; body_faces.px..mz {current_a, power_w} "
+    "(smo-vr/1 body axes, wings excluded); strings.a/b {voltage_v, current_a, enabled}; battery "
+    "{soc_pct, voltage_v, current_a (+ = charging), charging, temp_c}; load_shed_stage 0-3")
+KEEPALIVE_S = 1.0          # resend the latest frame at least this often
+SILENT_AFTER_S = 5.0       # a client that replied before and then stopped
+MAX_LINE_BYTES = 4096      # longest status line we accept
 
-STATUS_BITS = {0: "RX_OK", 1: "PARSE_OK", 2: "RENDERING", 3: "DATA_FRESH",
-               4: "DEPLOY_SHOWN", 5: "FRAMERATE_OK"}
-HEALTHY_MASK = 0x000F
+# Status word (client -> server). Positive logic: a set bit = that works.
+STATUS_BITS = {
+    0: "RX_OK",         # receiving state frames
+    1: "PARSE_OK",      # the last frame parsed without error
+    2: "RENDERING",     # the scene is being drawn
+    3: "DATA_FRESH",    # newest frame is < 2 s old (wall clock)
+    4: "DEPLOY_SHOWN",  # optional: wing/antenna deployment is visualised
+    5: "FRAMERATE_OK",  # optional: headset is holding its target frame rate
+}
+HEALTHY_MASK = 0x000F      # bits 0-3 must all be set for "OK"
 CLIENT_STATES = ("OK", "WARN", "ERROR")
-HEALTH_ORDER = ("OK", "NO_REPLY", "DEGRADED", "SILENT", "ERROR")
 
-# ── EOSAT-1 orbit (configs/eosat1/orbit.yaml TLE) ────────────────────────
-MU = 398600.4418                 # km^3/s^2
-EARTH_R_KM = 6371.0              # the simulator's configured radius
-EPOCH = datetime(2026, 8, 20, 12, 0, 0, tzinfo=timezone.utc)
-INC_DEG = 98.0
-RAAN_DEG = 120.0
-ARGLAT0_DEG = 0.0                # argp 90 + M 270 = at the ascending node
-REV_PER_DAY = 15.24
-N_RAD_S = REV_PER_DAY * 2.0 * math.pi / 86400.0
-SMA_KM = (MU / N_RAD_S ** 2) ** (1.0 / 3.0)
-PERIOD_S = 2.0 * math.pi / N_RAD_S
-AU_KM = 149597870.7
-
-GROUND_STATIONS = [  # name, lat, lon (deg); 5 deg mask
-    ("Iqaluit", 63.747, -68.518), ("Troll", -72.012, 2.535),
-    ("Svalbard", 78.2297, 15.3975), ("Inuvik", 68.3195, -133.5495),
-    ("O'Higgins", -63.3211, -57.9008),
-]
-
+# The spacecraft description sent in `hello`, in smo-vr/1 body axes.
 SPACECRAFT_GEOMETRY = {
     "name": "EOSAT-1",
     "bus_size_m": [0.100, 0.226, 0.366],
@@ -111,357 +125,10 @@ SPACECRAFT_GEOMETRY = {
 }
 
 
-# ─────────────────────────────────────────────────────────────────────────
-#  Small vector / quaternion helpers (scalar-LAST [x, y, z, w], Hamilton)
-# ─────────────────────────────────────────────────────────────────────────
-
-def v_add(a, b): return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-def v_sub(a, b): return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-def v_scale(a, k): return [a[0] * k, a[1] * k, a[2] * k]
-def v_dot(a, b): return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-def v_norm(a): return math.sqrt(v_dot(a, a))
-
-
-def v_cross(a, b):
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0]]
-
-
-def v_unit(a):
-    n = v_norm(a)
-    return [x / n for x in a] if n > 0 else [0.0, 0.0, 0.0]
-
-
-def q_mult(a, b):
-    ax, ay, az, aw = a
-    bx, by, bz, bw = b
-    return [aw * bx + ax * bw + ay * bz - az * by,
-            aw * by - ax * bz + ay * bw + az * bx,
-            aw * bz + ax * by - ay * bx + az * bw,
-            aw * bw - ax * bx - ay * by - az * bz]
-
-
-def q_conj(q): return [-q[0], -q[1], -q[2], q[3]]
-
-
-def q_norm(q):
-    n = math.sqrt(sum(x * x for x in q))
-    return [x / n for x in q]
-
-
-def q_axis_angle(axis, angle_rad):
-    u = v_unit(axis)
-    s = math.sin(angle_rad / 2.0)
-    return [u[0] * s, u[1] * s, u[2] * s, math.cos(angle_rad / 2.0)]
-
-
-def q_rotate(q, v):
-    """Rotate body vector v into ECI with q_body_to_eci."""
-    p = q_mult(q_mult(q, [v[0], v[1], v[2], 0.0]), q_conj(q))
-    return p[:3]
-
-
-def q_inv_rotate(q, v):
-    """ECI vector -> body."""
-    return q_rotate(q_conj(q), v)
-
-
-def q_from_rows(x, y, z):
-    """Quaternion (body->ECI) from body axes expressed in ECI (the rows of
-    the ECI->body DCM), same algorithm as smo_common.attitude.dcm_to_quat."""
-    C = [x, y, z]
-    tr = C[0][0] + C[1][1] + C[2][2]
-    if tr > 0:
-        S = math.sqrt(tr + 1.0) * 2
-        q = [(C[1][2] - C[2][1]) / S, (C[2][0] - C[0][2]) / S,
-             (C[0][1] - C[1][0]) / S, 0.25 * S]
-    elif C[0][0] > C[1][1] and C[0][0] > C[2][2]:
-        S = math.sqrt(1.0 + C[0][0] - C[1][1] - C[2][2]) * 2
-        q = [0.25 * S, (C[1][0] + C[0][1]) / S, (C[2][0] + C[0][2]) / S,
-             (C[1][2] - C[2][1]) / S]
-    elif C[1][1] > C[2][2]:
-        S = math.sqrt(1.0 + C[1][1] - C[0][0] - C[2][2]) * 2
-        q = [(C[1][0] + C[0][1]) / S, 0.25 * S, (C[2][1] + C[1][2]) / S,
-             (C[2][0] - C[0][2]) / S]
-    else:
-        S = math.sqrt(1.0 + C[2][2] - C[0][0] - C[1][1]) * 2
-        q = [(C[2][0] + C[0][2]) / S, (C[2][1] + C[1][2]) / S, 0.25 * S,
-             (C[0][1] - C[1][0]) / S]
-    q = q_norm(q)
-    return q if q[3] >= 0 else [-c for c in q]
-
-
-def q_slerp(a, b, t):
-    d = sum(x * y for x, y in zip(a, b))
-    if d < 0:
-        b, d = [-x for x in b], -d
-    if d > 0.9995:
-        return q_norm([x + t * (y - x) for x, y in zip(a, b)])
-    th = math.acos(max(-1.0, min(1.0, d)))
-    s = math.sin(th)
-    wa, wb = math.sin((1 - t) * th) / s, math.sin(t * th) / s
-    return [wa * x + wb * y for x, y in zip(a, b)]
-
-
-def smoothstep(x):
-    x = max(0.0, min(1.0, x))
-    return x * x * (3 - 2 * x)
-
-
-# ─────────────────────────────────────────────────────────────────────────
-#  Geometry (the simulator's own formulas)
-# ─────────────────────────────────────────────────────────────────────────
-
-def julian_date(utc: datetime) -> float:
-    return 2440587.5 + utc.timestamp() / 86400.0
-
-
-def gmst_rad(jd: float) -> float:
-    T = (jd - 2451545.0) / 36525.0
-    g = (280.46061837 + 360.98564736629 * (jd - 2451545.0)
-         + 0.000387933 * T * T - T * T * T / 38710000.0) % 360.0
-    return math.radians(g)
-
-
-def sun_eci_km(jd: float):
-    n = jd - 2451545.0
-    L = (280.460 + 0.9856474 * n) % 360.0
-    g = math.radians((357.528 + 0.9856003 * n) % 360.0)
-    lam = math.radians(L + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
-    eps = math.radians(23.439 - 0.0000004 * n)
-    return [AU_KM * math.cos(lam), AU_KM * math.sin(lam) * math.cos(eps),
-            AU_KM * math.sin(lam) * math.sin(eps)]
-
-
-def orbit_rv(t_s: float):
-    """Circular-orbit position (km) and velocity (km/s) in ECI."""
-    i, O = math.radians(INC_DEG), math.radians(RAAN_DEG)
-    u = math.radians(ARGLAT0_DEG) + N_RAD_S * t_s
-    P = [math.cos(O), math.sin(O), 0.0]
-    Q = [-math.cos(i) * math.sin(O), math.cos(i) * math.cos(O), math.sin(i)]
-    r = v_add(v_scale(P, SMA_KM * math.cos(u)), v_scale(Q, SMA_KM * math.sin(u)))
-    vmag = SMA_KM * N_RAD_S
-    v = v_add(v_scale(P, -vmag * math.sin(u)), v_scale(Q, vmag * math.cos(u)))
-    return r, v
-
-
-def eci_to_ecef(r, g):
-    c, s = math.cos(g), math.sin(g)
-    return [c * r[0] + s * r[1], -s * r[0] + c * r[1], r[2]]
-
-
-def ecef_to_latlon(r):
-    lon = math.degrees(math.atan2(r[1], r[0]))
-    lat = math.degrees(math.atan2(r[2], math.hypot(r[0], r[1])))
-    return lat, lon
-
-
-def station_elevation(sc_ecef, lat, lon):
-    la, lo = math.radians(lat), math.radians(lon)
-    gs = [EARTH_R_KM * math.cos(la) * math.cos(lo),
-          EARTH_R_KM * math.cos(la) * math.sin(lo), EARTH_R_KM * math.sin(la)]
-    rho = v_unit(v_sub(sc_ecef, gs))
-    up = v_unit(gs)
-    return math.degrees(math.asin(max(-1.0, min(1.0, v_dot(rho, up)))))
-
-
-def nadir_quat(r, v):
-    """LVLH nadir attitude: +Z to Earth, -Y along orbit normal, +X ~ velocity
-    (smo_common.attitude.lvlh_dcm)."""
-    z = v_unit(v_scale(r, -1.0))
-    h = v_cross(r, v)
-    y = v_unit(v_scale(h, -1.0))
-    x = v_unit(v_cross(y, z))
-    return q_from_rows(x, y, z)
-
-
-# ─────────────────────────────────────────────────────────────────────────
-#  The scripted story
-# ─────────────────────────────────────────────────────────────────────────
-
-W0_DEG_S = [2.0, -1.5, 1.0]      # separation tumble (body, deg/s)
-TUMBLE_END, DETUMBLE_TAU, DETUMBLE_END = 300.0, 150.0, 900.0
-ACQ_START, ACQ_END = 900.0, 1200.0
-ANTENNA_AT = 600.0
-WING_PY = (1300.0, 1330.0)
-WING_MY = (1400.0, 1430.0)
-SADA_BLEND = (1440.0, 1620.0)
-SLEW_OUT = (4300.0, 4400.0)
-SLEW_BACK = (4700.0, 4800.0)
-SLEW_ROLL_DEG = 25.0
-PHASES = [(0.0, "SEPARATION_TIMER"), (300.0, "BOOTLOADER_OPS"),
-          (600.0, "LEOP"), (1500.0, "COMMISSIONING"), (2700.0, "NOMINAL")]
-Q0 = q_norm([0.3, -0.2, 0.5, 0.78])    # arbitrary attitude at separation
-
-
-class Story:
-    """Pure function of time: body(t) -> one smo-vr/1 state body.
-
-    ``mode``: 'loop' replays the LEOP story every orbit (sim time keeps
-    running); 'once' plays it once then stays nominal; 'nominal' starts
-    deployed and nadir-pointing.
-    """
-
-    def __init__(self, mode: str = "loop", speed: float = 1.0):
-        self.mode = mode
-        self.speed = speed
-        wn = math.radians(v_norm(W0_DEG_S))
-        self._axis = v_unit(W0_DEG_S)
-        self._wmag = wn
-
-    # story clock
-    def _st(self, t: float) -> float:
-        if self.mode == "nominal":
-            # deployed and nadir from the start; the imaging slew still
-            # happens once per orbit
-            return max(PHASES[-1][0], t % PERIOD_S)
-        if self.mode == "loop":
-            return t % PERIOD_S
-        return t
-
-    def _tumble_angle(self, st: float) -> float:
-        w = self._wmag
-        if st <= TUMBLE_END:
-            return w * st
-        k = min(st, DETUMBLE_END) - TUMBLE_END
-        return w * TUMBLE_END + w * DETUMBLE_TAU * (1 - math.exp(-k / DETUMBLE_TAU))
-
-    def _free_q(self, st):
-        return q_mult(Q0, q_axis_angle(self._axis, self._tumble_angle(st)))
-
-    def attitude(self, t: float, st: float, r, v):
-        """Returns (q_body_to_eci, aocs_mode, pointing)."""
-        qn = nadir_quat(r, v)
-        if st < ACQ_START:
-            mode = "OFF" if st < TUMBLE_END else "DETUMBLE"
-            return self._free_q(st), mode, "NADIR"
-        if st < ACQ_END:
-            s = smoothstep((st - ACQ_START) / (ACQ_END - ACQ_START))
-            return q_slerp(self._free_q(ACQ_START), qn, s), "NOMINAL", "NADIR"
-        roll = 0.0
-        mode, pointing = "NOMINAL", "NADIR"
-        if SLEW_OUT[0] <= st < SLEW_BACK[1]:
-            if st < SLEW_OUT[1]:
-                roll = SLEW_ROLL_DEG * smoothstep(
-                    (st - SLEW_OUT[0]) / (SLEW_OUT[1] - SLEW_OUT[0]))
-                mode = "SLEW"
-            elif st < SLEW_BACK[0]:
-                roll, pointing = SLEW_ROLL_DEG, "TARGET_TRACK"
-            else:
-                roll = SLEW_ROLL_DEG * (1 - smoothstep(
-                    (st - SLEW_BACK[0]) / (SLEW_BACK[1] - SLEW_BACK[0])))
-                mode = "SLEW"
-        q = q_mult(qn, q_axis_angle([1, 0, 0], math.radians(roll)))
-        return q, mode, pointing
-
-    @staticmethod
-    def _wing(st, window):
-        a, b = window
-        if st < a:
-            return {"state": "STOWED", "fraction": 0.0}
-        if st < b:
-            return {"state": "DEPLOYING", "fraction": round((st - a) / (b - a), 3)}
-        return {"state": "DEPLOYED", "fraction": 1.0}
-
-    def body(self, t: float, tick: int) -> dict:
-        st = self._st(t)
-        utc = EPOCH + timedelta(seconds=t)
-        jd = julian_date(utc)
-        g = gmst_rad(jd)
-        r, v = orbit_rv(t)
-        sun = sun_eci_km(jd)
-        s_hat, n_hat = v_unit(sun), v_unit(v_scale(r, -1.0))
-
-        q, aocs_mode, pointing = self.attitude(t, st, r, v)
-        # body rates by central difference of the attitude
-        dt = 0.25
-        qa = self.attitude(t - dt, self._st(t - dt), *orbit_rv(t - dt))[0]
-        qb = self.attitude(t + dt, self._st(t + dt), *orbit_rv(t + dt))[0]
-        dq = q_mult(q_conj(qa), qb)
-        if dq[3] < 0:
-            dq = [-x for x in dq]
-        rate = [math.degrees(2 * c / (2 * dt)) for c in dq[:3]]
-
-        # shadow (cylindrical)
-        along = v_dot(r, s_hat)
-        perp = v_norm(v_sub(r, v_scale(s_hat, along)))
-        in_ecl = along < 0 and perp < EARTH_R_KM
-        ecef = eci_to_ecef(r, g)
-        lat, lon = ecef_to_latlon(ecef)
-        best = max(((station_elevation(ecef, la, lo), n)
-                    for n, la, lo in GROUND_STATIONS))
-        in_contact = best[0] >= 5.0
-
-        sun_body = q_inv_rotate(q, s_hat)
-        wpy, wmy = self._wing(st, WING_PY), self._wing(st, WING_MY)
-        bearing = math.degrees(math.atan2(sun_body[2], sun_body[0]))
-        if st < SADA_BLEND[0]:
-            sada = 0.0
-        else:
-            k = smoothstep((st - SADA_BLEND[0]) / (SADA_BLEND[1] - SADA_BLEND[0]))
-            sada = bearing * k
-        ant = st >= ANTENNA_AT
-        phase = [name for start, name in PHASES if st >= start][-1]
-        if phase != "NOMINAL":
-            sc_mode = "SAFE"
-        elif pointing == "TARGET_TRACK":
-            sc_mode = "SCIENCE"
-        else:
-            sc_mode = "NOMINAL"
-
-        rl = lambda vec, nd: [round(float(x), nd) for x in vec]  # noqa: E731
-        return {
-            "sim_time": utc.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
-            "met_s": round(t, 3),
-            "tick": tick,
-            "speed": self.speed,
-            "orbit": {
-                "pos_eci_km": rl(r, 3),
-                "vel_eci_km_s": rl(v, 5),
-                "lat_deg": round(lat, 4),
-                "lon_deg": round(lon, 4),
-                "alt_km": round(v_norm(r) - EARTH_R_KM, 3),
-            },
-            "attitude": {
-                "q_body_to_eci": rl(q, 7),
-                "rate_body_deg_s": rl(rate, 4),
-                "aocs_mode": aocs_mode,
-                "pointing": pointing,
-            },
-            "sun": {
-                "dir_eci": rl(s_hat, 6),
-                "dir_body": rl(sun_body, 6),
-                "in_eclipse": in_ecl,
-                "sun_fraction": 0.0 if in_ecl else 1.0,
-            },
-            "earth": {
-                "dir_body": rl(q_inv_rotate(q, n_hat), 6),
-                "gmst_deg": round(math.degrees(g) % 360.0, 4),
-                "radius_km": EARTH_R_KM,
-            },
-            "deploy": {
-                "wing_py": wpy,
-                "wing_my": wmy,
-                "sada_angle_deg": round(sada, 2),
-                "antenna": {"state": "DEPLOYED" if ant else "STOWED",
-                            "deployed": ant,
-                            "sensor": "DEPLOYED" if ant else "STOWED"},
-            },
-            "mission": {
-                "sc_mode": sc_mode,
-                "phase": phase,
-                "in_contact": in_contact,
-                "ground_station": best[1] if in_contact else "",
-            },
-        }
-
-
-# ─────────────────────────────────────────────────────────────────────────
-#  Messages
-# ─────────────────────────────────────────────────────────────────────────
-
-def build_hello(source: str, max_rate_hz: float, tcp_port, ws_port) -> dict:
-    return {
+def build_hello(source, max_rate_hz, tcp_port=None, ws_port=None,
+                channel="state"):
+    """The ``hello`` message a server sends once, right after you connect."""
+    hello = {
         "type": "hello",
         "schema": SCHEMA,
         "source": source,
@@ -480,20 +147,57 @@ def build_hello(source: str, max_rate_hz: float, tcp_port, ws_port) -> dict:
         "healthy_mask": HEALTHY_MASK,
         "spacecraft": SPACECRAFT_GEOMETRY,
     }
+    if channel != "state":          # the state channel's hello stays exactly as issued
+        hello["channel"] = channel
+    if channel == "power":
+        hello["power_fields"] = POWER_FIELDS
+    return hello
 
 
-def frame_message(seq: int, body: dict) -> dict:
-    msg = {"type": "state", "schema": SCHEMA, "seq": seq}
-    msg.update(body)
-    return msg
-
-
-def dumps(obj) -> str:
-    return json.dumps(obj, separators=(",", ":"))
+def stub_power(body):
+    """A plausible "power" block for a stub frame. The simulator's comes from its power
+    model; these figures are scaled to match it in a nominal orbit (about 30 W from each
+    deployed wing in sunlight, up to 15 W from a sunlit body face, about 20 W of load,
+    a 33.4 V bus). The battery charge is a fixed figure here."""
+    sun = body.get("sun") or {}
+    lit = 0.0 if sun.get("in_eclipse") else float(sun.get("sun_fraction", 1.0))
+    d = sun.get("dir_body") or [0.0, 0.0, 0.0]
+    dep = body.get("deploy") or {}
+    bus_v = 33.4
+    faces = {}
+    for name, axis, sign in (("px", 0, 1), ("mx", 0, -1), ("py", 1, 1), ("my", 1, -1),
+                             ("pz", 2, 1), ("mz", 2, -1)):
+        w = round(max(0.0, sign * d[axis]) * 15.5 * lit, 2)
+        faces[name] = {"current_a": round(w / bus_v, 3), "power_w": w}
+    wings = {}
+    for wing in ("wing_py", "wing_my"):
+        frac = float((dep.get(wing) or {}).get("fraction", 0.0))
+        w = round(frac * 30.1 * lit, 2)
+        wings[wing] = {"current_a": round(w / bus_v, 3), "power_w": w,
+                       "deployed": (dep.get(wing) or {}).get("state") == "DEPLOYED"}
+    wings["sada_angle_deg"] = dep.get("sada_angle_deg", 0.0)
+    gen = round(sum(f["power_w"] for f in faces.values())
+                + wings["wing_py"]["power_w"] + wings["wing_my"]["power_w"], 2)
+    cons = 20.0
+    net = round(gen - cons, 2)
+    on = lit > 0
+    return {
+        "bus_voltage_v": bus_v, "generated_w": gen, "consumed_w": cons, "net_w": net,
+        "wings": wings, "body_faces": faces,
+        "strings": {"a": {"voltage_v": 32.4 if on else 0.0, "current_a": round(gen / 2 / 32.4, 3), "enabled": True},
+                    "b": {"voltage_v": 32.4 if on else 0.0, "current_a": round(gen / 2 / 32.4, 3), "enabled": True}},
+        "battery": {"soc_pct": 95.0, "voltage_v": 33.4, "current_a": round(net / 33.4, 3),
+                    "charging": net / 33.4 > 0.05, "temp_c": 6.0},
+        "load_shed_stage": 0,
+    }
 
 
 def parse_client_message(text):
-    """Same rules as smo_simulator.vr_bridge.parse_client_message."""
+    """Check one line a headset sent. Returns (message, None) or (None, why).
+
+    This is the simulator's own validator, so if the stub accepts your
+    status line, so will the simulator.
+    """
     if isinstance(text, (bytes, bytearray)):
         try:
             text = text.decode("utf-8")
@@ -505,12 +209,12 @@ def parse_client_message(text):
     try:
         msg = json.loads(text)
     except json.JSONDecodeError as e:
-        return None, "not JSON (%s)" % e.msg
+        return None, f"not JSON ({e.msg})"
     if not isinstance(msg, dict):
         return None, "not a JSON object"
     mtype = msg.get("type")
     if mtype != "status":
-        return None, "unknown type %r (expected 'status')" % (mtype,)
+        return None, f"unknown type {mtype!r} (expected 'status')"
     word = msg.get("status_word")
     if isinstance(word, bool) or not isinstance(word, int):
         return None, "status_word must be an integer"
@@ -520,12 +224,14 @@ def parse_client_message(text):
     state = msg.get("state")
     if state is not None:
         if not isinstance(state, str) or state.upper() not in CLIENT_STATES:
-            return None, "state must be one of %s" % (CLIENT_STATES,)
+            return None, f"state must be one of {CLIENT_STATES}"
         out["state"] = state.upper()
-    if msg.get("team") is not None:
-        out["team"] = str(msg["team"])[:32]
-    if msg.get("text") is not None:
-        out["text"] = str(msg["text"])[:200]
+    team = msg.get("team")
+    if team is not None:
+        out["team"] = str(team)[:32]
+    txt = msg.get("text")
+    if txt is not None:
+        out["text"] = str(txt)[:200]
     fps = msg.get("fps")
     if isinstance(fps, (int, float)) and not isinstance(fps, bool) \
             and math.isfinite(fps):
@@ -536,478 +242,1091 @@ def parse_client_message(text):
     return out, None
 
 
-def decode_status_word(word: int) -> List[str]:
-    return [n for b, n in STATUS_BITS.items() if word & (1 << b)]
+def decode_status_word(word):
+    """Names of the bits set in a status word, e.g. ['RX_OK', 'PARSE_OK']."""
+    return [name for bit, name in STATUS_BITS.items() if word & (1 << bit)]
 
 
-# ─────────────────────────────────────────────────────────────────────────
-#  Flat files
-# ─────────────────────────────────────────────────────────────────────────
+def classify(msg):
+    """Health of a client from its latest valid status message (ICD 7)."""
+    if msg.get("state") == "ERROR":
+        return "ERROR"
+    if msg["status_word"] & HEALTHY_MASK == HEALTHY_MASK \
+            and msg.get("state") in (None, "OK"):
+        return "OK"
+    return "DEGRADED"
 
-def flatten(d: dict, prefix: str = "") -> Dict[str, object]:
-    """Nested frame -> flat CSV row. Lists of 3 get _x/_y/_z; the
-    quaternion gets _x/_y/_z/_w."""
-    out: Dict[str, object] = {}
-    for k, v in d.items():
-        key = prefix + k
-        if isinstance(v, dict):
-            out.update(flatten(v, key + "_"))
-        elif isinstance(v, list):
-            names = "xyzw" if len(v) <= 4 else [str(i) for i in range(len(v))]
-            for n, x in zip(names, v):
-                out["%s_%s" % (key, n)] = x
-        elif isinstance(v, bool):
-            out[key] = int(v)
+
+# ═════════════════════════════════════════════════════════════════════════
+#  2. Vector and quaternion maths (plain tuples, no numpy)
+# ═════════════════════════════════════════════════════════════════════════
+# A "DCM" here is a 3x3 matrix C (a tuple of three rows) that maps ECI
+# vectors into body axes: v_body = C v_eci. Its rows are the body X, Y and Z
+# axes written in ECI. The simulator uses the same convention.
+
+def dot(a, b):
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+def cross(a, b):
+    return (a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0])
+
+
+def norm(a):
+    return math.sqrt(dot(a, a))
+
+
+def unit(a):
+    n = norm(a)
+    return tuple(x / n for x in a) if n > 0 else (0.0, 0.0, 0.0)
+
+
+def mat_vec(C, v):
+    return tuple(dot(row, v) for row in C)
+
+
+def mat_mul(A, B):
+    cols = list(zip(*B))
+    return tuple(tuple(dot(row, col) for col in cols) for row in A)
+
+
+def transpose(C):
+    return tuple(zip(*C))
+
+
+def axis_rotation(axis, angle):
+    """DCM of a frame turned by `angle` (rad) about the unit vector `axis`.
+
+    New-frame components of a fixed vector = axis_rotation(...) @ old ones.
+    """
+    k = unit(axis)
+    c, s = math.cos(angle), math.sin(angle)
+    kx, ky, kz = k
+    return ((c + (1 - c) * kx * kx, (1 - c) * kx * ky + s * kz,
+             (1 - c) * kx * kz - s * ky),
+            ((1 - c) * ky * kx - s * kz, c + (1 - c) * ky * ky,
+             (1 - c) * ky * kz + s * kx),
+            ((1 - c) * kz * kx + s * ky, (1 - c) * kz * ky - s * kx,
+             c + (1 - c) * kz * kz))
+
+
+def quat_to_dcm(q):
+    """ECI -> body DCM from q_body_to_eci = [x, y, z, w]."""
+    x, y, z, w = q
+    return ((1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)),
+            (2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)),
+            (2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)))
+
+
+def dcm_to_quat(C):
+    """q_body_to_eci = [x, y, z, w] from an ECI -> body DCM.
+
+    Same algorithm as the simulator, so both pick the same sign. Remember
+    that q and -q are the same rotation: interpolate the short way round.
+    """
+    tr = C[0][0] + C[1][1] + C[2][2]
+    if tr > 0:
+        s = math.sqrt(tr + 1.0) * 2
+        q = ((C[1][2] - C[2][1]) / s, (C[2][0] - C[0][2]) / s,
+             (C[0][1] - C[1][0]) / s, 0.25 * s)
+    elif C[0][0] > C[1][1] and C[0][0] > C[2][2]:
+        s = math.sqrt(1.0 + C[0][0] - C[1][1] - C[2][2]) * 2
+        q = (0.25 * s, (C[1][0] + C[0][1]) / s, (C[2][0] + C[0][2]) / s,
+             (C[1][2] - C[2][1]) / s)
+    elif C[1][1] > C[2][2]:
+        s = math.sqrt(1.0 + C[1][1] - C[0][0] - C[2][2]) * 2
+        q = ((C[1][0] + C[0][1]) / s, 0.25 * s, (C[2][1] + C[1][2]) / s,
+             (C[2][0] - C[0][2]) / s)
+    else:
+        s = math.sqrt(1.0 + C[2][2] - C[0][0] - C[1][1]) * 2
+        q = ((C[2][0] + C[0][2]) / s, (C[2][1] + C[1][2]) / s, 0.25 * s,
+             (C[0][1] - C[1][0]) / s)
+    n = math.sqrt(sum(x * x for x in q))
+    return tuple(x / n for x in q)
+
+
+def slerp(q0, q1, f):
+    """Spherical interpolation from q0 (f = 0) to q1 (f = 1), short way."""
+    d = sum(a * b for a, b in zip(q0, q1))
+    if d < 0:                           # q and -q: take the short way
+        q1, d = tuple(-x for x in q1), -d
+    if d > 0.9995:                      # nearly equal: plain lerp is fine
+        q = tuple(a + f * (b - a) for a, b in zip(q0, q1))
+    else:
+        th = math.acos(d)
+        s0 = math.sin((1 - f) * th) / math.sin(th)
+        s1 = math.sin(f * th) / math.sin(th)
+        q = tuple(s0 * a + s1 * b for a, b in zip(q0, q1))
+    n = math.sqrt(sum(x * x for x in q))
+    return tuple(x / n for x in q)
+
+
+def smoothstep(x):
+    """0 -> 1 with zero slope at both ends (gentle starts and stops)."""
+    x = min(1.0, max(0.0, x))
+    return x * x * (3 - 2 * x)
+
+
+def wrap180(a):
+    """Angle in degrees wrapped to [-180, 180)."""
+    return (a + 180.0) % 360.0 - 180.0
+
+
+def rl(v, nd):
+    """Round every component, as the simulator does on the wire."""
+    return [round(float(x), nd) for x in v]
+
+
+# ═════════════════════════════════════════════════════════════════════════
+#  3. The world: orbit, Sun, Earth rotation, eclipse, ground stations
+# ═════════════════════════════════════════════════════════════════════════
+# Orbit elements from the EOSAT-1 TLE (configs/eosat1/orbit.yaml): mean
+# motion 15.24 rev/day, inclination 97.39 deg, RAAN 120 deg, and argument of
+# perigee + mean anomaly = 360 deg (on the equator, going north, at epoch).
+# The stub flies a CIRCULAR orbit with the sun-synchronous node drift; the
+# simulator uses SGP4. They agree to better than 50 km over the first orbit.
+
+EPOCH = datetime(2026, 8, 20, 12, 0, 0, tzinfo=timezone.utc)
+MU_KM3_S2 = 398600.4418
+EARTH_RADIUS_KM = 6371.0               # the radius the simulator reports
+EARTH_FLATTENING = 1.0 / 298.257223563
+MEAN_MOTION = 15.24 * 2.0 * math.pi / 86400.0               # rad/s
+SEMI_MAJOR_KM = (MU_KM3_S2 / MEAN_MOTION ** 2) ** (1.0 / 3.0)  # ~6871.9 km
+INCLINATION = math.radians(97.39)
+RAAN0 = math.radians(120.0)
+ARG_LAT0 = 0.0
+NODE_RATE = 2.0 * math.pi / (365.2422 * 86400.0)   # sun-synchronous, rad/s
+PERIOD_S = 5670.0                      # one orbit (2 pi / n = 5669 s), rounded
+
+# The five ground stations (name, lat deg, lon deg, alt km); 5 deg mask.
+GROUND_STATIONS = (
+    ("Iqaluit", 63.747, -68.518, 0.034),
+    ("Troll", -72.012, 2.535, 1.275),
+    ("Svalbard", 78.2297, 15.3975, 0.458),
+    ("Inuvik", 68.3195, -133.5495, 0.102),
+    ("O'Higgins", -63.3211, -57.9008, 0.032),
+)
+MIN_ELEVATION_DEG = 5.0
+
+
+def orbit_eci(t):
+    """Position (km) and velocity (km/s) in ECI, t seconds after EPOCH."""
+    u = ARG_LAT0 + MEAN_MOTION * t         # argument of latitude
+    raan = RAAN0 + NODE_RATE * t
+    cu, su = math.cos(u), math.sin(u)
+    co, so = math.cos(raan), math.sin(raan)
+    ci, si = math.cos(INCLINATION), math.sin(INCLINATION)
+    a, v = SEMI_MAJOR_KM, SEMI_MAJOR_KM * MEAN_MOTION
+    pos = (a * (co * cu - so * su * ci), a * (so * cu + co * su * ci),
+           a * su * si)
+    vel = (v * (-co * su - so * cu * ci), v * (-so * su + co * cu * ci),
+           v * cu * si)
+    return pos, vel
+
+
+def julian_date(utc):
+    return 2440587.5 + utc.timestamp() / 86400.0
+
+
+def gmst_deg(utc):
+    """Earth rotation angle (deg): the simulator's own formula."""
+    jd = julian_date(utc)
+    T = (jd - 2451545.0) / 36525.0
+    return (280.46061837 + 360.98564736629 * (jd - 2451545.0)
+            + 0.000387933 * T * T - T * T * T / 38710000.0) % 360.0
+
+
+def sun_dir_eci(utc):
+    """Unit vector towards the Sun in ECI (low-precision almanac)."""
+    n = julian_date(utc) - 2451545.0
+    L = (280.460 + 0.9856474 * n) % 360.0
+    g = math.radians((357.528 + 0.9856003 * n) % 360.0)
+    lam = math.radians(L + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    eps = math.radians(23.439 - 0.0000004 * n)
+    return unit((math.cos(lam), math.sin(lam) * math.cos(eps),
+                 math.sin(lam) * math.sin(eps)))
+
+
+def in_shadow(pos, sun):
+    """Cylindrical Earth shadow: behind the Earth and within one radius
+    of the Earth-Sun line. (The simulator uses a cone with penumbra.)"""
+    along = dot(pos, sun)
+    if along >= 0:
+        return False
+    perp = tuple(p - along * s for p, s in zip(pos, sun))
+    return norm(perp) < EARTH_RADIUS_KM
+
+
+def eci_to_ecef(v, gmst):
+    g = math.radians(gmst)
+    c, s = math.cos(g), math.sin(g)
+    return (c * v[0] + s * v[1], -s * v[0] + c * v[1], v[2])
+
+
+def geodetic(pos_ecef):
+    """(lat deg, lon deg, alt km) on the simulator's ellipsoid."""
+    x, y, z = pos_ecef
+    e2 = 2 * EARTH_FLATTENING - EARTH_FLATTENING ** 2
+    p = math.hypot(x, y)
+    lat = math.atan2(z, p * (1.0 - e2))
+    for _ in range(5):
+        n = EARTH_RADIUS_KM / math.sqrt(1.0 - e2 * math.sin(lat) ** 2)
+        lat = math.atan2(z + e2 * n * math.sin(lat), p)
+    n = EARTH_RADIUS_KM / math.sqrt(1.0 - e2 * math.sin(lat) ** 2)
+    if abs(math.cos(lat)) > 0.01:
+        alt = p / math.cos(lat) - n
+    else:
+        alt = z / math.sin(lat) - n * (1.0 - e2)
+    return math.degrees(lat), math.degrees(math.atan2(y, x)), alt
+
+
+def station_ecef(lat_deg, lon_deg, alt_km):
+    lat, lon = math.radians(lat_deg), math.radians(lon_deg)
+    e2 = 2 * EARTH_FLATTENING - EARTH_FLATTENING ** 2
+    n = EARTH_RADIUS_KM / math.sqrt(1 - e2 * math.sin(lat) ** 2)
+    r = (n + alt_km) * math.cos(lat)
+    return (r * math.cos(lon), r * math.sin(lon),
+            (n * (1 - e2) + alt_km) * math.sin(lat))
+
+
+_STATIONS = [(name, station_ecef(la, lo, al),
+              (math.cos(math.radians(la)) * math.cos(math.radians(lo)),
+               math.cos(math.radians(la)) * math.sin(math.radians(lo)),
+               math.sin(math.radians(la))))
+             for name, la, lo, al in GROUND_STATIONS]
+
+
+def best_station(pos_ecef):
+    """Name of the highest station above its 5 deg mask, or '' if none."""
+    best, best_el = "", MIN_ELEVATION_DEG
+    for name, gs, up in _STATIONS:
+        rho = tuple(p - g for p, g in zip(pos_ecef, gs))
+        el = math.degrees(math.asin(dot(rho, up) / norm(rho)))
+        if el >= best_el:
+            best, best_el = name, el
+    return best
+
+
+def nadir_dcm(pos, vel):
+    """Nominal nadir pointing in smo-vr/1 axes: +Z to Earth's centre,
+    +Y = -orbit normal, +X completes the triad (close to the velocity)."""
+    z = unit(tuple(-p for p in pos))
+    y = unit(tuple(-h for h in cross(pos, vel)))
+    x = unit(cross(y, z))
+    return (x, y, z)
+
+
+# ═════════════════════════════════════════════════════════════════════════
+#  4. The story: a compressed LEOP in one orbit (ICD section 9)
+# ═════════════════════════════════════════════════════════════════════════
+
+# Attitude just after separation (an arbitrary "the deployer left us here")
+# and the tumble rate in body axes, deg/s (|w| ~ 2.7 deg/s).
+Q_SEPARATION = (0.3017553, -0.2011702, 0.5029255, 0.7845637)
+TUMBLE_RATE_DEG_S = (2.0, -1.5, 1.0)
+DETUMBLE_START_S = 300.0
+DETUMBLE_TAU_S = 150.0              # the tumble rate decays e-fold in 150 s
+ACQUIRE_START_S, ACQUIRE_END_S = 900.0, 1200.0   # tumble -> nadir pointing
+ANTENNA_DEPLOY_S = 600.0
+WING_PY_START_S, WING_MY_START_S = 1300.0, 1400.0
+WING_SWEEP_S = 30.0
+SADA_START_S, SADA_END_S = 1440.0, 1620.0       # drive starts tracking
+IMAGING_ROLL_DEG = 25.0
+SLEW_OUT_S, HOLD_S, SLEW_BACK_S, SLEW_DONE_S = 4300.0, 4400.0, 4700.0, 4800.0
+
+STORIES = ("leop", "once", "nominal")
+
+
+class Story:
+    """The scripted world. ``body(t, tick)`` is the ``state`` message body
+    (without type/schema/seq) at story time t seconds after separation.
+
+    * ``leop``    — the compressed LEOP, repeated every orbit (the clock
+                    jumps back to the start each time, as the ICD warns).
+    * ``once``    — the same LEOP once; afterwards everything stays
+                    deployed and nadir-pointing while the orbit continues.
+    * ``nominal`` — skip LEOP: deployed, nadir-pointing, Sun-tracking.
+    """
+
+    def __init__(self, name="leop", speed=1.0):
+        if name not in STORIES:
+            raise ValueError(f"story must be one of {STORIES}")
+        self.name = name
+        self.speed = float(speed)
+
+    # -- what happens when ------------------------------------------------
+
+    def _story_time(self, t):
+        if self.name == "leop":
+            return t % PERIOD_S
+        return t
+
+    def _events(self, t):
+        """Modes, phase and deployments at story time t (a plain timeline).
+        The `nominal` story behaves as if LEOP finished long ago."""
+        if self.name == "nominal":
+            t = max(t, 1e9)
+        imaging = HOLD_S <= t < SLEW_BACK_S and self.name != "nominal"
+        slewing = (SLEW_OUT_S <= t < HOLD_S or SLEW_BACK_S <= t < SLEW_DONE_S) \
+            and self.name != "nominal"
+        if t < DETUMBLE_START_S:
+            aocs = "OFF"
+        elif t < ACQUIRE_START_S:
+            aocs = "DETUMBLE"
+        elif slewing:
+            aocs = "SLEW"
         else:
-            out[key] = v
+            aocs = "NOMINAL"
+        if t < 240:
+            phase = "SEPARATION_TIMER"
+        elif t < DETUMBLE_START_S:
+            phase = "INITIAL_POWER_ON"
+        elif t < ANTENNA_DEPLOY_S:
+            phase = "BOOTLOADER_OPS"
+        elif t < 1500:
+            phase = "LEOP"
+        elif t < 2700:
+            phase = "COMMISSIONING"
+        else:
+            phase = "NOMINAL"
+        sc_mode = "SAFE" if t < 2700 else ("SCIENCE" if imaging else "NOMINAL")
+        return {
+            "aocs_mode": aocs,
+            "pointing": "TARGET_TRACK" if imaging else "NADIR",
+            "phase": phase,
+            "sc_mode": sc_mode,
+            "antenna": t >= ANTENNA_DEPLOY_S,
+            "wing_py": self._wing(t - WING_PY_START_S),
+            "wing_my": self._wing(t - WING_MY_START_S),
+        }
+
+    @staticmethod
+    def _wing(dt):
+        if dt < 0:
+            return {"state": "STOWED", "fraction": 0.0}
+        if dt < WING_SWEEP_S:
+            return {"state": "DEPLOYING", "fraction": round(dt / WING_SWEEP_S, 3)}
+        return {"state": "DEPLOYED", "fraction": 1.0}
+
+    # -- attitude ---------------------------------------------------------
+
+    @staticmethod
+    def _tumble_dcm(t):
+        """Free tumble about a body-fixed axis, slowing down from 300 s."""
+        rate = math.radians(norm(TUMBLE_RATE_DEG_S))
+        if t <= DETUMBLE_START_S:
+            angle = rate * t
+        else:
+            k = 1.0 - math.exp(-(t - DETUMBLE_START_S) / DETUMBLE_TAU_S)
+            angle = rate * (DETUMBLE_START_S + DETUMBLE_TAU_S * k)
+        return mat_mul(axis_rotation(TUMBLE_RATE_DEG_S, angle),
+                       quat_to_dcm(Q_SEPARATION))
+
+    def attitude_dcm(self, t):
+        """ECI -> body DCM at story time t."""
+        pos, vel = orbit_eci(t)
+        nadir = nadir_dcm(pos, vel)
+        if self.name == "nominal" or t >= ACQUIRE_END_S:
+            if self.name != "nominal" and SLEW_OUT_S <= t < SLEW_DONE_S:
+                # Imaging: roll about +X (along-track) to look off to the side.
+                if t < HOLD_S:
+                    f = smoothstep((t - SLEW_OUT_S) / (HOLD_S - SLEW_OUT_S))
+                elif t < SLEW_BACK_S:
+                    f = 1.0
+                else:
+                    f = 1.0 - smoothstep((t - SLEW_BACK_S)
+                                         / (SLEW_DONE_S - SLEW_BACK_S))
+                roll = math.radians(IMAGING_ROLL_DEG) * f
+                return mat_mul(axis_rotation((1.0, 0.0, 0.0), roll), nadir)
+            return nadir
+        tumble = self._tumble_dcm(t)
+        if t < ACQUIRE_START_S:
+            return tumble
+        # Acquisition: blend smoothly from the slowed tumble to nadir.
+        f = smoothstep((t - ACQUIRE_START_S) / (ACQUIRE_END_S - ACQUIRE_START_S))
+        return quat_to_dcm(slerp(dcm_to_quat(tumble), dcm_to_quat(nadir), f))
+
+    def body_rate_deg_s(self, t, h=0.01):
+        """Body angular rate by differencing the attitude over +/- h s.
+        For a DCM C, dC/dt = -[w x] C, so C(t+h) C(t-h)^T ~ I - 2h [w x]."""
+        M = mat_mul(self.attitude_dcm(t + h), transpose(self.attitude_dcm(t - h)))
+        k = math.degrees(1.0) / (4.0 * h)
+        return ((M[1][2] - M[2][1]) * k, (M[2][0] - M[0][2]) * k,
+                (M[0][1] - M[1][0]) * k)
+
+    # -- the frame --------------------------------------------------------
+
+    def body(self, t, tick):
+        """The ``state`` message body at story time t (seconds)."""
+        t = self._story_time(float(t))
+        utc = EPOCH + timedelta(seconds=t)
+        ev = self._events(t)
+        pos, vel = orbit_eci(t)
+        gmst = gmst_deg(utc)
+        lat, lon, alt = geodetic(eci_to_ecef(pos, gmst))
+        C = self.attitude_dcm(t)
+        sun = sun_dir_eci(utc)
+        sun_body = mat_vec(C, sun)
+        eclipse = in_shadow(pos, sun)
+        station = best_station(eci_to_ecef(pos, gmst))
+
+        # Solar-array drive: parked at 0 until it starts tracking the Sun.
+        tracked = math.degrees(math.atan2(sun_body[2], sun_body[0]))
+        if self.name == "nominal" or t >= SADA_END_S:
+            sada = tracked
+        elif t < SADA_START_S:
+            sada = 0.0
+        else:
+            f = smoothstep((t - SADA_START_S) / (SADA_END_S - SADA_START_S))
+            sada = wrap180(f * wrap180(tracked))
+
+        return {
+            "sim_time": utc.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+            "met_s": round(t, 3),
+            "tick": int(tick),
+            "speed": self.speed,
+            "orbit": {
+                "pos_eci_km": rl(pos, 3),
+                "vel_eci_km_s": rl(vel, 5),
+                "lat_deg": round(lat, 4),
+                "lon_deg": round(lon, 4),
+                "alt_km": round(alt, 3),
+            },
+            "attitude": {
+                "q_body_to_eci": rl(dcm_to_quat(C), 7),
+                "rate_body_deg_s": rl(self.body_rate_deg_s(t), 4),
+                "aocs_mode": ev["aocs_mode"],
+                "pointing": ev["pointing"],
+            },
+            "sun": {
+                "dir_eci": rl(sun, 6),
+                "dir_body": rl(sun_body, 6),
+                "in_eclipse": eclipse,
+                "sun_fraction": 0.0 if eclipse else 1.0,
+            },
+            "earth": {
+                "dir_body": rl(mat_vec(C, unit(tuple(-p for p in pos))), 6),
+                "gmst_deg": round(gmst, 4),
+                "radius_km": EARTH_RADIUS_KM,
+            },
+            "deploy": {
+                "wing_py": ev["wing_py"],
+                "wing_my": ev["wing_my"],
+                "sada_angle_deg": round(sada, 2),
+                "antenna": {
+                    "state": "DEPLOYED" if ev["antenna"] else "STOWED",
+                    "deployed": ev["antenna"],
+                    "sensor": "DEPLOYED" if ev["antenna"] else "STOWED",
+                },
+            },
+            "mission": {
+                "sc_mode": ev["sc_mode"],
+                "phase": ev["phase"],
+                "in_contact": bool(station),
+                "ground_station": station,
+            },
+        }
+
+
+# ═════════════════════════════════════════════════════════════════════════
+#  5. Messages on the wire and flat files
+# ═════════════════════════════════════════════════════════════════════════
+
+def dumps(obj):
+    """Compact JSON, exactly as the simulator writes it."""
+    return json.dumps(obj, separators=(",", ":"))
+
+
+def state_message(seq, body):
+    """Wrap a body in the ``state`` envelope (type, schema, seq first)."""
+    msg = {"type": "state", "schema": SCHEMA, "seq": seq}
+    msg.update(body)
+    return msg
+
+
+def flatten(frame, prefix=""):
+    """One frame as a flat {column: value} dict for the CSV file: nested
+    names joined with '_', vectors as _x/_y/_z(/_w), booleans as 0/1."""
+    out = {}
+    for key, value in frame.items():
+        if not prefix and key in ("type", "schema"):
+            continue
+        name = prefix + key
+        if isinstance(value, dict):
+            out.update(flatten(value, name + "_"))
+        elif isinstance(value, list):
+            for axis, x in zip("xyzw", value):
+                out[f"{name}_{axis}"] = x
+        elif isinstance(value, bool):
+            out[name] = int(value)
+        else:
+            out[name] = value
     return out
 
 
-def write_sample(outdir: str, step_s: float = 5.0,
-                 duration_s: float = PERIOD_S) -> Tuple[str, str]:
-    os.makedirs(outdir, exist_ok=True)
-    story = Story("once")
-    nd_path = os.path.join(outdir, "sample_vr_frames.ndjson")
-    csv_path = os.path.join(outdir, "sample_vr_frames.csv")
+def write_sample(directory, step=5.0, story="once"):
+    """Write sample_vr_frames.ndjson and sample_vr_frames.csv: one orbit of
+    the story at `step`-second intervals. Returns the two paths."""
+    st = Story(story)
     frames = []
-    t, seq = 0.0, 0
-    while t <= duration_s + 1e-9:
-        seq += 1
-        frames.append(frame_message(seq, story.body(t, int(round(t)))))
-        t += step_s
-    with open(nd_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(dumps(build_hello("vr-stub sample file", 1.0 / step_s,
-                                  None, None)) + "\n")
-        for m in frames:
-            f.write(dumps(m) + "\n")
-    rows = [flatten({k: v for k, v in m.items() if k not in ("type", "schema")})
-            for m in frames]
-    with open(csv_path, "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
+    n = int(math.ceil(PERIOD_S / step))
+    for i in range(n):
+        t = i * step
+        frames.append(state_message(i + 1, st.body(t, int(t))))
+    os.makedirs(directory, exist_ok=True)
+    nd = os.path.join(directory, "sample_vr_frames.ndjson")
+    cs = os.path.join(directory, "sample_vr_frames.csv")
+    hello = build_hello("vr-stub", DEFAULT_MAX_RATE_HZ, DEFAULT_TCP_PORT,
+                        DEFAULT_WS_PORT)
+    with open(nd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(dumps(hello) + "\n")
+        for fr in frames:
+            f.write(dumps(fr) + "\n")
+    rows = [flatten(fr) for fr in frames]
+    with open(cs, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    return nd_path, csv_path
+    return nd, cs
 
 
-def load_replay(path: str) -> List[dict]:
-    bodies = []
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            m = json.loads(line)
-            if m.get("type") != "state":
-                continue
-            for k in ("type", "schema", "seq"):
-                m.pop(k, None)
-            bodies.append(m)
-    if not bodies:
-        raise SystemExit("no 'state' lines in %s" % path)
-    return bodies
+def write_issue2_samples(directory, step=5.0, story="once"):
+    """Sample files for the issue-2 channels: sample_vr_power.ndjson/.csv (the same orbit
+    as sample_vr_frames, each frame with its "power" block, as channel 2 sends it) and
+    sample_vr_requests.ndjson (a channel-3 conversation: one line per message, wrapped as
+    {"t_s": seconds, "from": "headset" | "server", "message": {...}}). Returns the paths."""
+    st = Story(story)
+    frames = []
+    for i in range(int(math.ceil(PERIOD_S / step))):
+        t = i * step
+        body = st.body(t, int(t))
+        frames.append(state_message(i + 1, dict(body, power=stub_power(body))))
+    os.makedirs(directory, exist_ok=True)
+    nd = os.path.join(directory, "sample_vr_power.ndjson")
+    cs = os.path.join(directory, "sample_vr_power.csv")
+    hello = build_hello("vr-stub", DEFAULT_MAX_RATE_HZ, DEFAULT_POWER_TCP_PORT,
+                        DEFAULT_POWER_WS_PORT, "power")
+    with open(nd, "w", encoding="utf-8", newline="\n") as f:
+        f.write(dumps(hello) + "\n")
+        for fr in frames:
+            f.write(dumps(fr) + "\n")
+    rows = [flatten(fr) for fr in frames]
+    with open(cs, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+    rq_hello = {"type": "hello", "schema": SCHEMA, "source": "vr-stub", "channel": "requests",
+                "ports": {"tcp": DEFAULT_REQUEST_TCP_PORT, "ws": DEFAULT_REQUEST_WS_PORT},
+                "requests": dict(REQUESTS)}
+    talk = [
+        (0.0, "server", rq_hello),
+        (2.0, "headset", {"type": "request", "request": "deploy_antenna", "team": "T07",
+                          "text": "we want to see the dipole unfold"}),
+        (2.0, "server", {"type": "request_ack", "schema": SCHEMA, "id": "R1",
+                         "request": "deploy_antenna", "state": "PENDING"}),
+        (3.0, "headset", {"type": "request", "request": "deploy_antenna", "team": "T07"}),
+        (3.0, "server", {"type": "request_rejected", "request": "deploy_antenna",
+                         "reason": "one request every 2 s"}),
+        (6.0, "headset", {"type": "request", "request": "deploy_antenna", "team": "T07"}),
+        (6.0, "server", {"type": "request_ack", "schema": SCHEMA, "id": "R1",
+                         "request": "deploy_antenna", "state": "PENDING", "duplicate": True}),
+        (9.0, "headset", {"type": "request", "request": "open_the_pod_bay_doors", "team": "T07"}),
+        (9.0, "server", {"type": "request_rejected", "request": "open_the_pod_bay_doors",
+                         "reason": "unknown request; one of " + ", ".join(REQUESTS)}),
+        (48.0, "server", {"type": "request_update", "schema": SCHEMA, "id": "R1",
+                          "request": "deploy_antenna", "team": "T07", "state": "SENT",
+                          "note": "", "tc_seq": 214}),
+        (60.0, "headset", {"type": "request", "request": "deploy_both_wings", "team": "T07",
+                           "text": "flaps out please"}),
+        (60.0, "server", {"type": "request_ack", "schema": SCHEMA, "id": "R2",
+                          "request": "deploy_both_wings", "state": "PENDING"}),
+        (95.0, "server", {"type": "request_update", "schema": SCHEMA, "id": "R2",
+                          "request": "deploy_both_wings", "team": "T07", "state": "DECLINED",
+                          "note": "not in contact; ask again in the next pass", "tc_seq": None}),
+    ]
+    rq = os.path.join(directory, "sample_vr_requests.ndjson")
+    with open(rq, "w", encoding="utf-8", newline="\n") as f:
+        for t, who, msg in talk:
+            f.write(dumps({"t_s": t, "from": who, "message": msg}) + "\n")
+    return nd, cs, rq
 
 
-# ─────────────────────────────────────────────────────────────────────────
-#  Minimal WebSocket (RFC 6455) over asyncio streams — text frames only
-# ─────────────────────────────────────────────────────────────────────────
+# ═════════════════════════════════════════════════════════════════════════
+#  6. Servers
+# ═════════════════════════════════════════════════════════════════════════
+
+class StoryFeed:
+    """Frames from the story, with story time = speed x wall time."""
+
+    def __init__(self, story):
+        self.story = story
+        self.t0 = time.monotonic()
+
+    def current(self):
+        t = self.story.speed * (time.monotonic() - self.t0)
+        return self.story.body(t, int(t))
+
+
+class ReplayFeed:
+    """Frames from a recorded .ndjson file (e.g. sample_vr_frames.ndjson or
+    a recording from vr_client_example.py), paced by their met_s and
+    looping at the end."""
+
+    def __init__(self, path, speed=1.0):
+        self.frames = []
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(m, dict) and m.get("type") == "state":
+                    for k in ("type", "schema", "seq"):
+                        m.pop(k, None)
+                    self.frames.append(m)
+        if not self.frames:
+            raise SystemExit(f"{path}: no 'state' lines to replay")
+        self.speed = float(speed)
+        self.t0 = time.monotonic()
+        first = float(self.frames[0].get("met_s", 0.0))
+        self.offsets = [float(fr.get("met_s", 0.0)) - first for fr in self.frames]
+        self.length = self.offsets[-1] + (self.offsets[1] if len(self.offsets) > 1
+                                          else 1.0)
+
+    def current(self):
+        t = (self.speed * (time.monotonic() - self.t0)) % max(self.length, 1e-6)
+        i = 0
+        while i + 1 < len(self.offsets) and self.offsets[i + 1] <= t:
+            i += 1
+        return self.frames[i]
+
+
+class StatusLog:
+    """Prints each headset's health when it changes and logs every line a
+    headset sends to vr_logs/vr_replies_<time>.jsonl."""
+
+    def __init__(self, log_dir="vr_logs"):
+        os.makedirs(log_dir, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        self.path = os.path.join(log_dir, f"vr_replies_{stamp}.jsonl")
+        self._f = open(self.path, "a", encoding="utf-8")
+        self._last = {}
+
+    def on_line(self, peer, transport, raw, current_seq):
+        msg, err = parse_client_message(raw)
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        self._f.write(dumps({"wall": datetime.now().isoformat(timespec="seconds"),
+                             "peer": peer, "transport": transport,
+                             "raw": text.strip(), "error": err, "msg": msg}) + "\n")
+        self._f.flush()
+        if err:
+            print(f"  [{peer}] ignored a bad line: {err}")
+            return
+        who = msg.get("team") or peer
+        health = classify(msg)
+        if self._last.get(who) != health:
+            self._last[who] = health
+            lag = (f", {current_seq - msg['seq_ack']} frames behind"
+                   if "seq_ack" in msg else "")
+            print(f"  [{who}] {health}: status_word=0x{msg['status_word']:04X} "
+                  f"{' '.join(decode_status_word(msg['status_word']))}"
+                  f"{lag} {msg.get('text', '')}")
+
+    def silent_check(self, who_last_rx):
+        now = time.monotonic()
+        for who, t in who_last_rx.items():
+            if now - t > SILENT_AFTER_S and self._last.get(who) != "SILENT":
+                self._last[who] = "SILENT"
+                print(f"  [{who}] SILENT: no status line for {SILENT_AFTER_S:.0f} s")
+
 
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
-async def ws_handshake(reader, writer) -> bool:
-    raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
-    headers = {}
-    for line in raw.decode("latin-1").split("\r\n")[1:]:
-        if ":" in line:
-            k, v = line.split(":", 1)
-            headers[k.strip().lower()] = v.strip()
-    key = headers.get("sec-websocket-key")
-    if not key:
-        body = b"smo-vr/1 WebSocket endpoint: connect with ws://host:port/vr\n"
-        writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain\r\n"
-                     b"Content-Length: %d\r\nConnection: close\r\n\r\n"
-                     % len(body) + body)
-        await writer.drain()
-        return False
-    accept = base64.b64encode(hashlib.sha1(
-        (key + WS_GUID).encode()).digest()).decode()
-    writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
-                  "Connection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n"
-                  % accept).encode())
-    await writer.drain()
-    return True
-
-
-def ws_frame(payload: bytes, opcode: int = 0x1) -> bytes:
-    n = len(payload)
-    if n < 126:
-        head = struct.pack("!BB", 0x80 | opcode, n)
-    elif n < 65536:
-        head = struct.pack("!BBH", 0x80 | opcode, 126, n)
-    else:
-        head = struct.pack("!BBQ", 0x80 | opcode, 127, n)
-    return head + payload
-
-
-async def ws_read_message(reader, writer) -> Optional[bytes]:
-    """Next complete text/binary message, or None on close."""
-    parts = []
-    while True:
-        b1, b2 = await reader.readexactly(2)
-        fin, opcode = b1 & 0x80, b1 & 0x0F
-        masked, n = b2 & 0x80, b2 & 0x7F
-        if n == 126:
-            n = struct.unpack("!H", await reader.readexactly(2))[0]
-        elif n == 127:
-            n = struct.unpack("!Q", await reader.readexactly(8))[0]
-        if n > 1 << 16:
-            return None
-        mask = await reader.readexactly(4) if masked else b"\0\0\0\0"
-        data = bytearray(await reader.readexactly(n))
-        for i in range(n):
-            data[i] ^= mask[i % 4]
-        if opcode == 0x8:                       # close
-            try:
-                writer.write(ws_frame(bytes(data[:2]), 0x8))
-                await writer.drain()
-            except Exception:
-                pass
-            return None
-        if opcode == 0x9:                       # ping -> pong
-            writer.write(ws_frame(bytes(data), 0xA))
-            await writer.drain()
-            continue
-        if opcode == 0xA:                       # pong
-            continue
-        parts.append(bytes(data))
-        if fin:
-            return b"".join(parts)
-
-
-# ─────────────────────────────────────────────────────────────────────────
-#  The stub server
-# ─────────────────────────────────────────────────────────────────────────
-
-class Client:
-    def __init__(self, cid, transport, peer, send):
-        self.cid, self.transport, self.peer, self.send = cid, transport, peer, send
-        self.connected = time.monotonic()
-        self.frames = 0
-        self.rx = 0
-        self.rx_errors = 0
-        self.last_error = ""
-        self.last_rx = None
-        self.team = ""
-        self.word = None
-        self.state = None
-        self.text = ""
-        self.fps = None
-        self.seq_ack = None
-        self.health = "NO_REPLY"
-
-    def evaluate(self):
-        if self.last_rx is None:
-            return "NO_REPLY"
-        if time.monotonic() - self.last_rx > SILENT_AFTER_S:
-            return "SILENT"
-        if self.state == "ERROR":
-            return "ERROR"
-        if (self.word or 0) & HEALTHY_MASK == HEALTHY_MASK \
-                and self.state in (None, "OK"):
-            return "OK"
-        return "DEGRADED"
-
-
 class StubServer:
-    def __init__(self, args):
-        self.a = args
-        self.clients: Dict[int, Client] = {}
-        self._next = 1
+    """Serves frames to every connected client over TCP and WebSocket."""
+
+    def __init__(self, feed, host, tcp_port, ws_port, rate_hz, chaos=False,
+                 status_log=None, channel="state"):
+        self.feed = feed
+        self.channel = channel
+        self.host = host
+        self.tcp_port, self.ws_port = tcp_port, ws_port
+        self.rate_hz = max(0.5, min(float(rate_hz), DEFAULT_MAX_RATE_HZ))
+        self.chaos = random.Random(1) if chaos else None
+        self.log = status_log
+        self.senders = {}          # peer -> async send(line)
+        self.last_rx = {}          # peer -> monotonic time of last good line
         self.seq = 0
         self.last_line = None
-        self.hello = dumps(build_hello("vr-stub", args.rate, args.port,
-                                       args.ws_port))
-        self.story = Story(args.story, args.speed)
-        self.replay = load_replay(args.replay) if args.replay else None
-        self.rng = random.Random(1)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        self.log_path = os.path.join(args.log_dir, "vr_replies_%s.jsonl" % stamp)
-        os.makedirs(args.log_dir, exist_ok=True)
-        self.log = open(self.log_path, "a", encoding="utf-8")
 
-    # -- logging ----------------------------------------------------------
-    def say(self, *msg):
-        print("[vr-stub %s]" % datetime.now().strftime("%H:%M:%S"), *msg,
-              flush=True)
+    # -- outbound ---------------------------------------------------------
 
-    def record(self, c: Client, raw, msg, err):
-        entry = {"rx_utc": datetime.now(timezone.utc).isoformat(),
-                 "client": c.cid, "transport": c.transport, "peer": c.peer,
-                 "server_seq": self.seq,
-                 "raw": raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw,
-                 "ok": err is None}
-        if err:
-            entry["error"] = err
-        else:
-            entry["msg"] = msg
-            entry["status_bits"] = decode_status_word(msg["status_word"])
-        self.log.write(json.dumps(entry) + "\n")
-        self.log.flush()
+    def hello_line(self):
+        return dumps(build_hello("vr-stub", self.rate_hz, self.tcp_port,
+                                 self.ws_port, self.channel))
 
-    def on_text(self, c: Client, raw):
-        msg, err = parse_client_message(raw)
-        self.record(c, raw, msg, err)
-        if err:
-            c.rx_errors += 1
-            c.last_error = err
-            self.say("client %d sent a bad line: %s" % (c.cid, err))
-            return
-        c.rx += 1
-        c.last_rx = time.monotonic()
-        c.word, c.state = msg["status_word"], msg.get("state")
-        c.team = msg.get("team", c.team)
-        c.text = msg.get("text", "")
-        c.fps = msg.get("fps", c.fps)
-        c.seq_ack = msg.get("seq_ack", c.seq_ack)
-        self.check_health(c)
+    def frame_body(self):
+        body = self.feed.current()
+        if self.channel == "power":
+            body = dict(body, power=stub_power(body))
+        return body
 
-    def check_health(self, c: Client):
-        h = c.evaluate()
-        if h != c.health:
-            self.say("client %d (%s): %s -> %s  word=%s [%s] %s" % (
-                c.cid, c.team or c.peer, c.health, h,
-                "0x%04X" % c.word if c.word is not None else "-",
-                ",".join(decode_status_word(c.word or 0)), c.text))
-            c.health = h
+    async def send_all(self, line):
+        for peer, send in list(self.senders.items()):
+            try:
+                await asyncio.wait_for(send(line), timeout=2.0)
+            except Exception:       # slow or gone: drop it, it can reconnect
+                self.senders.pop(peer, None)
+                print(f"- {peer} dropped")
 
-    # -- connections ------------------------------------------------------
-    def register(self, transport, peer, send) -> Client:
-        c = Client(self._next, transport, peer, send)
-        self._next += 1
-        self.clients[c.cid] = c
-        self.say("client %d connected via %s from %s" % (c.cid, transport, peer))
-        return c
+    async def broadcast(self):
+        """Send one frame per tick of the frame clock, plus chaos if asked."""
+        period = 1.0 / self.rate_hz
+        while True:
+            await asyncio.sleep(period)
+            self.seq += 1
+            line = dumps(state_message(self.seq, self.frame_body()))
+            if self.chaos:
+                line = await self.misbehave(line)
+                if line is None:
+                    continue
+            self.last_line = line
+            await self.send_all(line)
+            if self.log:
+                self.log.silent_check(self.last_rx)
 
-    def drop(self, c: Client):
-        if self.clients.pop(c.cid, None):
-            self.say("client %d (%s) disconnected after %d frames, %d replies"
-                     % (c.cid, c.team or c.peer, c.frames, c.rx))
+    async def misbehave(self, line):
+        """--chaos: everything a real network and a real simulator can do."""
+        r = self.chaos.random()
+        if r < 0.04:
+            print("  chaos: garbage line")
+            await self.send_all('{"type":"state","seq":')
+        elif r < 0.08:
+            print("  chaos: repeated the previous frame")
+            if self.last_line:
+                await self.send_all(self.last_line)
+        elif r < 0.11:
+            print("  chaos: skipped a frame (seq gap)")
+            return None
+        elif r < 0.13:
+            print("  chaos: 3 s stall")
+            await asyncio.sleep(3.0)
+        elif r < 0.16:
+            print("  chaos: unknown message type")
+            await self.send_all(dumps({"type": "notice", "schema": SCHEMA,
+                                       "text": "ignore me"}))
+        elif r < 0.20:
+            msg = json.loads(line)
+            msg["x_future_field"] = {"note": "ignore fields you do not know"}
+            return dumps(msg)
+        return line
 
-    async def greet(self, c: Client):
-        await c.send(self.hello)
+    async def greet(self, peer, send):
+        await send(self.hello_line())
         if self.last_line:
-            await c.send(self.last_line)
-            c.frames += 1
+            await send(self.last_line)
+        self.senders[peer] = send
+        print(f"+ {peer} connected ({len(self.senders)} client(s))")
+
+    def on_text(self, peer, transport, raw):
+        if self.log:
+            msg, err = parse_client_message(raw)
+            if err is None:
+                self.last_rx[msg.get("team") or peer] = time.monotonic()
+            self.log.on_line(peer, transport, raw, self.seq)
+
+    # -- TCP: one JSON object per line ------------------------------------
 
     async def handle_tcp(self, reader, writer):
-        peer = writer.get_extra_info("peername")
+        addr = writer.get_extra_info("peername")
+        peer = f"tcp {addr[0]}:{addr[1]}" if addr else "tcp ?"
 
         async def send(line):
             writer.write((line + "\n").encode("utf-8"))
             await writer.drain()
 
-        c = self.register("tcp", "%s:%s" % peer[:2] if peer else "?", send)
         try:
-            await self.greet(c)
+            await self.greet(peer, send)
             while True:
                 try:
                     raw = await reader.readline()
-                except ValueError:
-                    c.rx_errors += 1
-                    c.last_error = "line too long"
+                except (asyncio.LimitOverrunError, ValueError):
+                    print(f"  [{peer}] line longer than {MAX_LINE_BYTES} B ignored")
                     continue
                 if not raw:
                     break
                 if raw.strip():
-                    self.on_text(c, raw)
+                    self.on_text(peer, "tcp", raw)
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
-            self.drop(c)
+            if self.senders.pop(peer, None) is not None:
+                print(f"- {peer} disconnected")
             writer.close()
+
+    # -- WebSocket: a minimal RFC 6455 server (text frames only) ----------
 
     async def handle_ws(self, reader, writer):
-        peer = writer.get_extra_info("peername")
+        addr = writer.get_extra_info("peername")
+        peer = f"ws {addr[0]}:{addr[1]}" if addr else "ws ?"
         try:
-            if not await ws_handshake(reader, writer):
-                writer.close()
-                return
-        except Exception:
+            request = await reader.readuntil(b"\r\n\r\n")
+        except (asyncio.IncompleteReadError, asyncio.LimitOverrunError):
             writer.close()
             return
+        lines = request.decode("latin-1").split("\r\n")
+        path = lines[0].split(" ")[1] if len(lines[0].split(" ")) > 1 else ""
+        headers = {}
+        for h in lines[1:]:
+            if ":" in h:
+                k, v = h.split(":", 1)
+                headers[k.strip().lower()] = v.strip()
+        key = headers.get("sec-websocket-key")
+        if path.split("?")[0] not in ("/", "/vr", "/vr/power", "/vr/requests") or not key:
+            writer.write(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+            writer.close()
+            return
+        accept = base64.b64encode(hashlib.sha1(
+            (key + WS_GUID).encode()).digest()).decode()
+        writer.write(("HTTP/1.1 101 Switching Protocols\r\n"
+                      "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                      f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+        await writer.drain()
 
-        async def send(line):
-            writer.write(ws_frame(line.encode("utf-8")))
+        async def send_frame(opcode, payload):
+            n = len(payload)
+            if n < 126:
+                head = bytes([0x80 | opcode, n])
+            elif n < 65536:
+                head = bytes([0x80 | opcode, 126]) + n.to_bytes(2, "big")
+            else:
+                head = bytes([0x80 | opcode, 127]) + n.to_bytes(8, "big")
+            writer.write(head + payload)
             await writer.drain()
 
-        c = self.register("ws", "%s:%s" % peer[:2] if peer else "?", send)
+        async def send(line):
+            await send_frame(0x1, line.encode("utf-8"))
+
         try:
-            await self.greet(c)
+            await self.greet(peer, send)
+            message = b""
             while True:
-                data = await ws_read_message(reader, writer)
-                if data is None:
+                b0, b1 = await reader.readexactly(2)
+                opcode, n = b0 & 0x0F, b1 & 0x7F
+                if n == 126:
+                    n = int.from_bytes(await reader.readexactly(2), "big")
+                elif n == 127:
+                    n = int.from_bytes(await reader.readexactly(8), "big")
+                mask = await reader.readexactly(4) if b1 & 0x80 else b"\0\0\0\0"
+                if n > MAX_LINE_BYTES:
+                    print(f"  [{peer}] message longer than {MAX_LINE_BYTES} B")
                     break
-                self.on_text(c, data)
+                data = bytes(c ^ mask[i % 4] for i, c in
+                             enumerate(await reader.readexactly(n)))
+                if opcode == 0x8:                       # close
+                    await send_frame(0x8, data[:2])
+                    break
+                if opcode == 0x9:                       # ping -> pong
+                    await send_frame(0xA, data)
+                    continue
+                if opcode in (0x0, 0x1, 0x2):           # (continued) data
+                    message += data
+                    if b0 & 0x80:                       # final fragment
+                        self.on_text(peer, "ws", message)
+                        message = b""
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
-            self.drop(c)
+            if self.senders.pop(peer, None) is not None:
+                print(f"- {peer} disconnected")
             writer.close()
 
-    # -- output -----------------------------------------------------------
-    async def broadcast(self, line: str):
-        dead = []
-        for c in list(self.clients.values()):
-            try:
-                await asyncio.wait_for(c.send(line), 2.0)
-                c.frames += 1
-            except Exception:
-                dead.append(c)
-        for c in dead:
-            self.drop(c)
-
-    def next_body(self, t_sim: float, tick: int) -> dict:
-        if self.replay:
-            return dict(self.replay[tick % len(self.replay)])
-        return self.story.body(t_sim, tick)
+    # -- run --------------------------------------------------------------
 
     async def run(self):
-        a = self.a
         servers = []
-        servers.append(await asyncio.start_server(
-            self.handle_tcp, a.host, a.port, limit=MAX_LINE_BYTES))
-        if a.ws_port:
-            servers.append(await asyncio.start_server(
-                self.handle_ws, a.host, a.ws_port))
-        self.say("smo-vr/1 stub serving %s  TCP %s:%d  WS ws://%s:%s/vr" % (
-            "replay of %s (%d frames)" % (a.replay, len(self.replay))
-            if self.replay else "story '%s'" % a.story,
-            a.host, a.port, a.host, a.ws_port or "-"))
-        self.say("rate %.1f Hz, speed x%.1f; replies logged to %s"
-                 % (a.rate, a.speed, self.log_path))
-        if a.chaos:
-            self.say("CHAOS mode: expect bad lines, unknown fields, stalls "
-                     "and duplicates")
+        if self.tcp_port is not None:
+            s = await asyncio.start_server(self.handle_tcp, self.host,
+                                           self.tcp_port, limit=MAX_LINE_BYTES)
+            self.tcp_port = s.sockets[0].getsockname()[1]
+            servers.append(s)
+        if self.ws_port is not None:
+            s = await asyncio.start_server(self.handle_ws, self.host,
+                                           self.ws_port)
+            self.ws_port = s.sockets[0].getsockname()[1]
+            servers.append(s)
+        print(f"vr_stub ({SCHEMA}, {self.channel} channel) on {self.host}: TCP {self.tcp_port}, "
+              f"WebSocket ws://<this-machine>:{self.ws_port}/vr, "
+              f"{self.rate_hz:g} frame(s)/s.")
+        if self.log and self.channel == "state":
+            print(f"Status lines are logged to {self.log.path}")
+        await self.broadcast()
 
-        period = 1.0 / a.rate
-        t_sim = 0.0
-        tick = 0
-        next_table = time.monotonic() + 5.0
-        wall_prev = time.monotonic()
-        replay_dt = self._replay_step() if self.replay else None
-        while True:
-            await asyncio.sleep(period)
-            now = time.monotonic()
-            if a.chaos and self.rng.random() < 0.02:
-                self.say("chaos: stalling 3 s")
-                await asyncio.sleep(3.0)
-                now = time.monotonic()
-            dt_wall = now - wall_prev
-            wall_prev = now
-            if self.replay:
-                t_sim += dt_wall * a.speed
-                tick = int(t_sim / replay_dt)
-            else:
-                t_sim += dt_wall * a.speed
-                tick = int(t_sim)
-            body = self.next_body(t_sim, tick)
-            if self.replay:
-                body["tick"] = tick
-            self.seq += 1
-            msg = frame_message(self.seq, body)
-            if a.chaos:
-                r = self.rng.random()
-                if r < 0.03:
-                    await self.broadcast('{"type":"state","seq":' + str(self.seq)
-                                         + ',"orbit":{"pos_eci_km":[1,2')
-                    self.say("chaos: sent a truncated line")
-                    continue
-                if r < 0.06:
-                    msg["future_field"] = {"note": "clients must ignore "
-                                                   "unknown fields"}
-                if r < 0.08 and self.last_line:
-                    await self.broadcast(self.last_line)
-                    self.say("chaos: sent a duplicate frame")
-            self.last_line = dumps(msg)
-            await self.broadcast(self.last_line)
 
-            for c in list(self.clients.values()):
-                self.check_health(c)
-            if now >= next_table:
-                next_table = now + 5.0
-                self.print_table(body)
+class RequestStub(StubServer):
+    """The command-request channel (ICD §7a) without an MCS: every request is
+    acknowledged as PENDING, then "decided" after --decide-after seconds (SENT, or
+    DECLINED with --decline), as a flight director would."""
 
-    def _replay_step(self) -> float:
+    def __init__(self, host, tcp_port, ws_port, decide_after=5.0, decline=False):
+        super().__init__(None, host, tcp_port, ws_port, 1.0, channel="requests")
+        self.decide_after = decide_after
+        self.decline = decline
+        self.next_id = 1
+        self.pending = {}            # id -> (peer, request, team)
+
+    def hello_line(self):
+        return dumps({"type": "hello", "schema": SCHEMA, "source": "vr-stub",
+                      "channel": "requests", "ports": {"tcp": self.tcp_port, "ws": self.ws_port},
+                      "requests": dict(REQUESTS),
+                      "usage": 'send {"type":"request","request":"deploy_antenna","team":"T07",'
+                               '"text":"why"}; the flight director decides; you get request_ack, '
+                               "then request_update"})
+
+    async def greet(self, peer, send):
+        await send(self.hello_line())
+        self.senders[peer] = send
+        print(f"+ {peer} connected to the request channel")
+
+    async def reply(self, peer, obj):
+        send = self.senders.get(peer)
+        if send:
+            try:
+                await send(dumps(obj))
+            except Exception:
+                self.senders.pop(peer, None)
+
+    def on_text(self, peer, transport, raw):
+        asyncio.ensure_future(self.handle_request(peer, raw))
+
+    async def handle_request(self, peer, raw):
         try:
-            t0 = datetime.fromisoformat(self.replay[0]["sim_time"].replace("Z", "+00:00"))
-            t1 = datetime.fromisoformat(self.replay[1]["sim_time"].replace("Z", "+00:00"))
-            return max(0.05, (t1 - t0).total_seconds())
+            msg = json.loads(raw)
+            assert isinstance(msg, dict)
         except Exception:
-            return 1.0
+            await self.reply(peer, {"type": "request_rejected", "reason": "line is not a JSON object"})
+            return
+        if msg.get("type") == "status":
+            return
+        if msg.get("type") != "request":
+            await self.reply(peer, {"type": "request_rejected",
+                                    "reason": "type must be request, withdraw, list or status"})
+            return
+        name = str(msg.get("request", "")).strip().lower()
+        if name not in REQUESTS:
+            await self.reply(peer, {"type": "request_rejected", "request": name,
+                                    "reason": "unknown request; one of " + ", ".join(REQUESTS)})
+            return
+        pid = f"R{self.next_id}"
+        self.next_id += 1
+        team = str(msg.get("team") or "")[:32]
+        print(f"  {peer} {team}: {name} -> {pid} PENDING")
+        await self.reply(peer, {"type": "request_ack", "schema": SCHEMA, "id": pid,
+                                "request": name, "state": "PENDING"})
+        await asyncio.sleep(self.decide_after)
+        state = "DECLINED" if self.decline else "SENT"
+        print(f"  {pid} {state}")
+        await self.reply(peer, {"type": "request_update", "schema": SCHEMA, "id": pid,
+                                "request": name, "team": team, "state": state,
+                                "note": "stub flight director" if self.decline else "",
+                                "tc_seq": None if self.decline else 1000 + int(pid[1:])})
 
-    def print_table(self, body):
-        d = body.get("deploy", {})
-        self.say("seq %d  %s  phase=%s aocs=%s eclipse=%s wings=%s/%s ant=%s" % (
-            self.seq, body.get("sim_time"),
-            body.get("mission", {}).get("phase"),
-            body.get("attitude", {}).get("aocs_mode"),
-            body.get("sun", {}).get("in_eclipse"),
-            d.get("wing_py", {}).get("state"), d.get("wing_my", {}).get("state"),
-            d.get("antenna", {}).get("state")))
-        if not self.clients:
-            self.say("  (no clients connected)")
-        for c in self.clients.values():
-            self.say("  #%d %-4s %-12s %-8s word=%s fps=%s lag=%s frames=%d "
-                     "replies=%d bad=%d %s" % (
-                         c.cid, c.transport, (c.team or c.peer)[:12], c.health,
-                         "0x%04X" % c.word if c.word is not None else "-",
-                         c.fps if c.fps is not None else "-",
-                         (self.seq - c.seq_ack) if c.seq_ack is not None else "-",
-                         c.frames, c.rx, c.rx_errors, c.text))
+    async def broadcast(self):
+        while True:
+            await asyncio.sleep(3600)
+
+
+# ═════════════════════════════════════════════════════════════════════════
+#  7. Command line
+# ═════════════════════════════════════════════════════════════════════════
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        description="smo-vr/1 test server: the simulator's VR stream "
+                    "without the simulator.")
+    p.add_argument("--host", default="0.0.0.0",
+                   help="address to listen on (default: all interfaces, so "
+                        "a headset on the same Wi-Fi can connect)")
+    p.add_argument("--port", type=int, default=DEFAULT_TCP_PORT,
+                   help="TCP port (default %(default)s)")
+    p.add_argument("--ws-port", type=int, default=DEFAULT_WS_PORT,
+                   help="WebSocket port (default %(default)s)")
+    p.add_argument("--no-ws", action="store_true", help="TCP only")
+    p.add_argument("--power-port", type=int, default=DEFAULT_POWER_TCP_PORT,
+                   help="power channel TCP port (default %(default)s)")
+    p.add_argument("--power-ws-port", type=int, default=DEFAULT_POWER_WS_PORT,
+                   help="power channel WebSocket port (default %(default)s)")
+    p.add_argument("--request-port", type=int, default=DEFAULT_REQUEST_TCP_PORT,
+                   help="command-request TCP port (default %(default)s)")
+    p.add_argument("--request-ws-port", type=int, default=DEFAULT_REQUEST_WS_PORT,
+                   help="command-request WebSocket port (default %(default)s)")
+    p.add_argument("--state-only", action="store_true",
+                   help="serve only the state channel (8100/8101), as issue 1 did")
+    p.add_argument("--decide-after", type=float, default=5.0,
+                   help="seconds before the stub 'flight director' answers a request")
+    p.add_argument("--decline", action="store_true",
+                   help="the stub flight director declines every request")
+    p.add_argument("--speed", type=float, default=1.0,
+                   help="story seconds per wall-clock second (default 1)")
+    p.add_argument("--rate", type=float, default=1.0,
+                   help="frames per second, at most 10 (default 1, like "
+                        "the simulator at x1)")
+    p.add_argument("--story", choices=STORIES, default="leop",
+                   help="leop: the compressed LEOP, repeated every orbit; "
+                        "once: LEOP once, then nominal; nominal: skip LEOP")
+    p.add_argument("--replay", metavar="FILE.ndjson",
+                   help="replay a recorded file instead of the story")
+    p.add_argument("--chaos", action="store_true",
+                   help="misbehave on purpose: garbage lines, repeats, seq "
+                        "gaps, stalls, unknown types and fields")
+    p.add_argument("--log-dir", default="vr_logs",
+                   help="where status lines are logged (default %(default)s)")
+    p.add_argument("--write-sample", metavar="DIR",
+                   help="write the sample files (frames, power, requests) into DIR and exit")
+    p.add_argument("--sample-step", type=float, default=5.0,
+                   help="seconds between sample frames (default 5)")
+    return p
 
 
 def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--host", default="0.0.0.0",
-                   help="bind address (0.0.0.0 = reachable from headsets on "
-                        "the LAN; 127.0.0.1 = this machine only)")
-    p.add_argument("--port", type=int, default=DEFAULT_TCP_PORT,
-                   help="TCP NDJSON port (default 8100)")
-    p.add_argument("--ws-port", type=int, default=DEFAULT_WS_PORT,
-                   help="WebSocket port (default 8101, 0 = off)")
-    p.add_argument("--rate", type=float, default=1.0,
-                   help="frames per second (default 1 = what the simulator "
-                        "sends at x1; try 10 for smooth motion)")
-    p.add_argument("--speed", type=float, default=1.0,
-                   help="time acceleration (default 1)")
-    p.add_argument("--story", choices=["loop", "once", "nominal"],
-                   default="loop",
-                   help="loop: LEOP story every orbit; once: then stay "
-                        "nominal; nominal: start deployed and nadir")
-    p.add_argument("--replay", metavar="FILE",
-                   help="replay a recorded .ndjson file instead of the story")
-    p.add_argument("--chaos", action="store_true",
-                   help="misbehave on purpose to test client robustness")
-    p.add_argument("--log-dir", default="vr_logs",
-                   help="where reply logs go (default ./vr_logs)")
-    p.add_argument("--write-sample", metavar="DIR",
-                   help="write sample_vr_frames.ndjson/.csv (one orbit, 5 s "
-                        "steps) into DIR and exit")
-    p.add_argument("--sample-step", type=float, default=5.0,
-                   help="sample file step in seconds (default 5)")
-    a = p.parse_args(argv)
-    if a.write_sample:
-        nd, cs = write_sample(a.write_sample, a.sample_step)
-        print("wrote", nd)
-        print("wrote", cs)
+    args = build_parser().parse_args(argv)
+    if args.write_sample:
+        nd, cs = write_sample(args.write_sample, args.sample_step)
+        print(f"wrote {nd}\nwrote {cs}")
+        for path in write_issue2_samples(args.write_sample, args.sample_step):
+            print(f"wrote {path}")
         return 0
-    if a.rate <= 0:
-        p.error("--rate must be > 0")
+    if args.replay:
+        feed = ReplayFeed(args.replay, args.speed)
+    else:
+        feed = StoryFeed(Story(args.story, args.speed))
+    server = StubServer(feed, args.host, args.port,
+                        None if args.no_ws else args.ws_port, args.rate,
+                        chaos=args.chaos, status_log=StatusLog(args.log_dir))
+    servers = [server]
+    if not args.state_only:
+        servers.append(StubServer(feed, args.host, args.power_port,
+                                  None if args.no_ws else args.power_ws_port, args.rate,
+                                  chaos=args.chaos, channel="power"))
+        servers.append(RequestStub(args.host, args.request_port,
+                                   None if args.no_ws else args.request_ws_port,
+                                   args.decide_after, args.decline))
+
+    async def run_all():
+        await asyncio.gather(*(s.run() for s in servers))
+    print("Ctrl+C to stop.")
     try:
-        asyncio.run(StubServer(a).run())
+        asyncio.run(run_all())
     except KeyboardInterrupt:
         print("\nstopped")
+    except OSError as e:
+        print(f"cannot listen: {e}. Is another stub or the simulator already "
+              f"using port {args.port}/{args.ws_port}? Try --port/--ws-port.")
+        return 1
     return 0
 
 

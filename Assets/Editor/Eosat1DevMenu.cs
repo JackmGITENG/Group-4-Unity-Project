@@ -29,6 +29,38 @@ namespace EOSAT1.EditorTools
             return !EditorApplication.isPlaying;
         }
 
+        /// <summary>
+        /// One click to test the ICD issue-2 extras: the next Play reads vr_stub.py on this PC (state 8100, power 8102,
+        /// requests 8104). Start the stub first: double-click tools\vr_kit\start_stub.bat. Saved in eosat1_settings.json.
+        /// </summary>
+        [MenuItem("EOSAT1/Dev/Data: live vr_stub on this PC (power + requests ON)")]
+        static void UseLocalStub()
+        {
+            AppSettings s = AppSettings.Current;
+            s.source = "tcp";
+            s.host = "127.0.0.1";
+            s.port = 8100;
+            s.powerPort = 8102;
+            s.requestPort = 8104;
+            s.requestHost = "";
+            Debug.Log(s.Save()
+                ? "EOSAT1: next Play reads vr_stub.py on 127.0.0.1 (state 8100, power 8102, requests 8104). Start tools/vr_kit/start_stub.bat first. Saved in " + AppSettings.FilePath
+                : "EOSAT1: could not save " + AppSettings.FilePath);
+        }
+
+        /// <summary>Back to the CSV file assigned to the Controller in the scene, with the issue-2 links off.</summary>
+        [MenuItem("EOSAT1/Dev/Data: sample file in the scene (power + requests OFF)")]
+        static void UseSampleFile()
+        {
+            AppSettings s = AppSettings.Current;
+            s.source = "csv";
+            s.powerPort = 0;
+            s.requestPort = 0;
+            Debug.Log(s.Save()
+                ? "EOSAT1: next Play replays the Controller's Csv File; power and request links off. Saved in " + AppSettings.FilePath
+                : "EOSAT1: could not save " + AppSettings.FilePath);
+        }
+
         /// <summary>Closes and reopens this project (needed once after a package with a native plug-in is added).</summary>
         [MenuItem("EOSAT1/Dev/Restart the Editor")]
         static void RestartEditor()

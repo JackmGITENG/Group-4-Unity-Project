@@ -16,6 +16,8 @@ namespace EOSAT1
     ///   antenna             deploy.antenna.state: DEPLOYED / NOT DEPLOYED / JAMMED
     ///   attitude mode       attitude.aocs_mode (and attitude.pointing)
     ///   mission mode        mission.sc_mode (and mission.phase)
+    ///   solar power         power.generated_w, power.wings.wing_py/wing_my.power_w, power.battery.soc_pct
+    ///                       (ICD issue 2 channel 2, section 5a; only when the power channel or a power file is used)
     ///
     /// A field that the data does not carry is shown as "not in the data", never guessed.
     /// The data warning (late, lost or unreadable data) and the JAMMED warning appear at the top of this panel,
@@ -23,14 +25,15 @@ namespace EOSAT1
     /// </summary>
     public class StatusPanel : MonoBehaviour
     {
-        public const float Width = 620f, Height = 700f;
+        public const float Width = 620f, Height = 864f;
+        const int Rows = 8;
 
         VizController viz;
         Canvas canvas;
         Image warnBox;
         TextMeshProUGUI warnText, title;
-        readonly TextMeshProUGUI[] names = new TextMeshProUGUI[7];
-        readonly TextMeshProUGUI[] values = new TextMeshProUGUI[7];
+        readonly TextMeshProUGUI[] names = new TextMeshProUGUI[Rows];
+        readonly TextMeshProUGUI[] values = new TextMeshProUGUI[Rows];
         Image barA, barB;
         RectTransform body;
         const float BarWidth = 250f;
@@ -40,7 +43,7 @@ namespace EOSAT1
         bool eclipseStartKnown;
         DateTime eclipseStart, lastSim;
 
-        /// <summary>The texts as shown (for tests): 0 lat/lon/alt, 1 sunlight, 2 wing +Y, 3 wing -Y, 4 antenna, 5 attitude mode, 6 mission mode.</summary>
+        /// <summary>The texts as shown (for tests): 0 lat/lon/alt, 1 sunlight, 2 wing +Y, 3 wing -Y, 4 antenna, 5 attitude mode, 6 mission mode, 7 solar power.</summary>
         public string ValueText(int row) { return values[row] != null ? values[row].text : ""; }
         public string WarningText { get { return warnBox != null && warnBox.gameObject.activeSelf ? warnText.text : ""; } }
         public Canvas Canvas { get { return canvas; } }
@@ -65,9 +68,9 @@ namespace EOSAT1
 
             body = VrUi.Group(t, "Rows", 0, 78, Width, Height - 78);
             float y = 0f;
-            for (int i = 0; i < 7; i++)
+            for (int i = 0; i < Rows; i++)
             {
-                float h = i == 0 ? 96f : 78f;
+                float h = i == 6 ? 130f : (i == 0 || i == 7 ? 96f : 78f);   // mission mode + phase can wrap to 3 lines
                 names[i] = VrUi.Text(body, 24, y, 250, h, "", VrUi.SmallText, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
                 values[i] = VrUi.Text(body, 280, y, Width - 304, h, "", VrUi.BodyText, TextAlignmentOptions.TopLeft, VrUi.TextColor, true);
                 if (i == 2 || i == 3)
@@ -100,6 +103,7 @@ namespace EOSAT1
             names[4].text = Loc.T("st_antenna");
             names[5].text = Loc.T("st_aocs");
             names[6].text = Loc.T("st_mission");
+            names[7].text = Loc.T("st_power");
             shownSeq = long.MinValue;   // rebuild the value texts in the new language
         }
 
@@ -157,8 +161,12 @@ namespace EOSAT1
             values[1].text = sun;
             values[1].color = f.InEclipse ? VrUi.WarnTextColor : VrUi.TextColor;
 
+            PowerData pw = viz.PowerFor(f);
             values[2].text = WingText(f.WingPy);
             values[3].text = WingText(f.WingMy);
+            // the power of each wing goes under its name (left column), so it never covers the deployment bar
+            names[2].text = Loc.T("st_wing_a") + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingPyW) : "");
+            names[3].text = Loc.T("st_wing_b") + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingMyW) : "");
             SetBar(barA, f.WingPy);
             SetBar(barB, f.WingMy);
 
@@ -175,6 +183,9 @@ namespace EOSAT1
                 : f.AocsMode + (string.IsNullOrEmpty(f.Pointing) ? "" : "  (" + f.Pointing + ")");
             values[6].text = string.IsNullOrEmpty(f.ScMode) ? Loc.T("st_not_sent")
                 : f.ScMode + (string.IsNullOrEmpty(f.Phase) ? "" : "  (" + f.Phase + ")");
+
+            values[7].text = pw == null ? Loc.T("st_not_sent")
+                : Loc.T("st_power_val", pw.GeneratedW, pw.ConsumedW) + (pw.HasBattery ? Loc.T("st_battery", pw.BatterySocPct) : "");
         }
 
         static string WingText(DeployInfo d)

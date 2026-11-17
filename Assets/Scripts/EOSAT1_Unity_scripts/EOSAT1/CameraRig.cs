@@ -359,6 +359,8 @@ namespace EOSAT1
                 }
             }
 
+            if (XrSession.DesktopOverlayHidden) return;   // simulated headset: the VR menu has the views (F1 shows these)
+
             const float w = 230f, h = 30f, gap = 4f;
             float x = 10f;
             float y = Screen.height - 10f - (h + gap) * ViewNames.Length;

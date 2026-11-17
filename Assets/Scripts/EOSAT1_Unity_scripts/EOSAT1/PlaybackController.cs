@@ -342,7 +342,7 @@ namespace EOSAT1
                 if (used) e.Use();
             }
 
-            if (viz.hideInterfaceFor2D) return;
+            if (viz.hideInterfaceFor2D || XrSession.DesktopOverlayHidden) return;
 
             // One row of buttons along the bottom, between the view buttons (bottom left) and an open
             // debug panel (right). It wraps upwards onto more rows when the window is narrow.
