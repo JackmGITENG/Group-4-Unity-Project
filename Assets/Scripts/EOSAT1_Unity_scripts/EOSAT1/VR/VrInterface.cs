@@ -279,42 +279,4 @@ namespace EOSAT1
             if (ox != 0 || oy != 0) cameraRig.OrbitBy(ox * orbitStepDeg, oy * orbitStepUpDeg);
         }
     }
-
-    /// <summary>
-    /// The reserved place for the client's ground track (G6). The client will provide a link to his own
-    /// ground-track view; until the link and its kind are known, nothing is drawn here on purpose:
-    /// no map, no track, no web view. The panel only says whether a link has been set (eosat1_settings.json,
-    /// "groundTrackUrl", or -groundtrack on the command line), and can be switched on and off like the others.
-    /// </summary>
-    public class GroundTrackPanel : MonoBehaviour
-    {
-        public const float Width = 720f, Height = 300f;
-
-        Canvas canvas;
-        TextMeshProUGUI title, text;
-
-        public Canvas Canvas { get { return canvas; } }
-
-        public static GroundTrackPanel Create(Camera eventCamera)
-        {
-            Canvas c = VrUi.Panel("VR Ground Track (reserved)", Width, Height, eventCamera);
-            var p = c.gameObject.AddComponent<GroundTrackPanel>();
-            p.canvas = c;
-            p.title = VrUi.Text(c.transform, 24, 14, Width - 48, 56, "", VrUi.TitleText, TextAlignmentOptions.Left, VrUi.TextColor, true);
-            p.text = VrUi.Text(c.transform, 24, 84, Width - 48, Height - 100, "", VrUi.BodyText, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
-            p.Refresh();
-            Loc.Changed += p.Refresh;
-            return p;
-        }
-
-        void OnEnable() { if (text != null) Refresh(); }
-        void OnDestroy() { Loc.Changed -= Refresh; }
-
-        void Refresh()
-        {
-            string url = AppSettings.Current.groundTrackUrl;
-            title.text = Loc.T("show_track");
-            text.text = string.IsNullOrEmpty(url) ? Loc.T("track_waiting") : Loc.T("track_ready") + "\n" + url;
-        }
-    }
 }

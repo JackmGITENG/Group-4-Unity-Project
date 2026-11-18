@@ -38,7 +38,7 @@ namespace EOSAT1
         [Tooltip("Same for the -Y wing. Often the opposite sign of the +Y wing.")]
         public Vector3 hingeMyAxis = Vector3.left;
         [Tooltip("Hinge angle when fully deployed. ICD smo-vr/1 issue 2, section 6b: the wings are fixed flaps hinged at the " +
-                 "zenith (-Z) edge of each long side; hinge angle = 90 x deploy fraction (0 = folded down the side, " +
+                 "zenith edge of each long side (-Z in ICD axes, +Z in the client's frame); hinge angle = 90 x deploy fraction (0 = folded down the side, " +
                  "90 = level with the top deck, cells facing zenith). They never rotate after that.")]
         public float wingDeployedAngleDeg = 90f;
         [Tooltip("Direction the antenna moves OUT, in the axes shown in the slider's Position fields, e.g. (0,0,1).")]

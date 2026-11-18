@@ -15,8 +15,9 @@ namespace EOSAT1
     ///   Views   the five viewpoints, closer / further, move round the spacecraft, re-centre
     ///   Time    pause, step, restart, speed, the timeline bar, back to live, recorded sessions
     ///   Show    switch each extra on or off (axes, arrows, orbit line, panels, stars), or all at once
-    ///   Info    language, the controls page, the data link (address and port), the frame-rate test,
-    ///           the axis names (client or ICD), and the deployment-request page when the request channel is on
+    ///   Info    language, the controls page, the data link (cloud WebSocket, TCP or sample file; body frame), the
+    ///           frame-rate test, the axis names (client or ICD), the optional channels (flight director present /
+    ///           requests page, power), and the client's ground track (opened in the PC browser)
     ///
     /// It only calls methods that already exist elsewhere (through VrInterface); it holds no state of its own
     /// beyond which page is open. Texts come from Loc, so the whole menu switches language at once.
@@ -270,7 +271,7 @@ namespace EOSAT1
                 timeline.SetValueWithoutNotify(pb.Position01);
                 settingSlider = false;
 
-                rec.text = ui.recorder != null && ui.viz.Source is TcpFrameSource && ui.recorder.FramesWritten > 0
+                rec.text = ui.recorder != null && (ui.viz.Source is TcpFrameSource || ui.viz.Source is WsFrameSource) && ui.recorder.FramesWritten > 0
                     ? Loc.T("recording_to") + "\n" + Path.GetFileName(ui.recorder.CurrentFile)
                     : "";
             });
@@ -341,16 +342,22 @@ namespace EOSAT1
             Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "data_link", () => Show(Page.DataLink));
             VrButton perf = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => { if (ui.perf != null && !ui.perf.Running) ui.perf.StartRun(600f); });
 
-            // axis names: an open question for the client, so both stay one press away (saved for next time)
+            // axis names: the client's frame (18 Nov 2026) by default; the ICD's names one press away (saved for next time)
             y += VrUi.ButtonHeight + VrUi.Gap;
             VrButton axes = Btn(p, 0, y, 2f * w3 + VrUi.Gap, VrUi.ButtonHeight, null, () =>
             {
                 bool icd = AxisConvention.Display != AxisConvention.Kind.Icd;
-                AxisConvention.Use(icd ? AxisConvention.Kind.Icd : AxisConvention.Kind.ClientNov10);
+                AxisConvention.Use(icd ? AxisConvention.Kind.Icd : AxisConvention.Kind.Client);
                 AppSettings.Current.axes = icd ? "icd" : "client";
                 AppSettings.Current.Save();
             });
             VrButton requests = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
+
+            // the optional channels (client, 18 Nov 2026) and the client's ground track
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            VrButton fd = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () => ui.viz.RequestsOn = !ui.viz.RequestsOn, VrUi.SmallText);
+            VrButton power = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, null, () => ui.viz.PowerOn = !ui.viz.PowerOn, VrUi.SmallText);
+            Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "track_open", () => { if (ui.GroundTrack != null) ui.GroundTrack.OpenInBrowser(); }, VrUi.SmallText);
 
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
@@ -365,12 +372,18 @@ namespace EOSAT1
                 perf.SetActive(pr != null && pr.Running);
                 axes.Label = Loc.T("axes_btn", Loc.T(AxisConvention.Display == AxisConvention.Kind.Icd ? "axes_icd" : "axes_client"));
                 requests.SetDisabled(ui.viz.Requests == null);
+                fd.Label = Loc.T("fd_present") + ":  " + Loc.T(ui.viz.RequestsOn ? "on" : "off");
+                fd.SetActive(ui.viz.RequestsOn);
+                power.Label = Loc.T("power_channel") + ":  " + Loc.T(ui.viz.PowerOn ? "on" : "off");
+                power.SetActive(ui.viz.PowerOn);
 
                 var sb = new System.Text.StringBuilder(300);
                 IFrameSource src = ui.viz.Source;
                 if (src != null)
                     sb.AppendLine(Loc.T("dl_now", src.Description) + "  -  " + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected"));
                 sb.AppendLine(Loc.T("axes_named", AxisConvention.Name));
+                if (ui.viz.FrameLooksFlipped) sb.AppendLine(Loc.T("frame_flipped"));
+                if (ui.GroundTrack != null && ui.GroundTrack.LastMessage.Length > 0) sb.AppendLine(ui.GroundTrack.LastMessage);
                 XrSession xr = XrSession.Instance;
                 if (xr != null) sb.AppendLine(xr.CurrentMode + ": " + xr.ModeNote);
                 if (pr != null && !pr.Running && !string.IsNullOrEmpty(pr.LastReport)) sb.AppendLine(Loc.T("perf_done"));
@@ -425,11 +438,11 @@ namespace EOSAT1
             }
         }
 
-        // ------------------------------------------------------------------ Data link (address and port, G9)
+        // ------------------------------------------------------------------ Data link (G9; cloud WebSocket for Design Day)
 
         string editHost = "", editPort = "";
         bool editingPort;
-        bool wantTcp;
+        VizController.SourceKind wantKind;
         string linkMessage = "";
 
         void BuildDataLink(RectTransform p)
@@ -437,44 +450,72 @@ namespace EOSAT1
             VizController viz = ui.viz;
             editHost = viz.host;
             editPort = viz.port.ToString(CultureInfo.InvariantCulture);
-            wantTcp = viz.sourceKind == VizController.SourceKind.TcpSocket;
+            wantKind = viz.sourceKind;
 
             float leftW = 520f;
-            float half = (leftW - VrUi.Gap) / 2f;
-            VrButton live = Btn(p, 0, 0, half, 88f, "dl_live", () => wantTcp = true);
-            VrButton sample = Btn(p, half + VrUi.Gap, 0, half, 88f, "dl_sample", () => wantTcp = false);
-            firstControl[Page.DataLink] = live.gameObject;
+            float third = (leftW - 2f * VrUi.Gap) / 3f;
+            // Cloud = the WebSocket addresses in the settings (wss://ops.c2o.live/vr on Design Day): nothing to type
+            VrButton cloud = Btn(p, 0, 0, third, 88f, "dl_cloud", () => wantKind = VizController.SourceKind.WebSocket, VrUi.SmallText);
+            VrButton live = Btn(p, third + VrUi.Gap, 0, third, 88f, "dl_live", () => wantKind = VizController.SourceKind.TcpSocket, VrUi.SmallText);
+            VrButton sample = Btn(p, 2f * (third + VrUi.Gap), 0, third, 88f, "dl_sample", () => wantKind = VizController.SourceKind.CsvFile, VrUi.SmallText);
+            firstControl[Page.DataLink] = cloud.gameObject;
 
-            VrButton host = Btn(p, 0, 100f, leftW, 88f, null, () => editingPort = false);
-            VrButton port = Btn(p, 0, 198f, leftW, 88f, null, () => editingPort = true);
-            Btn(p, 0, 300f, leftW, VrUi.ButtonHeight, "dl_connect", Connect);
-            TextMeshProUGUI msg = Txt(p, 0, 300f + VrUi.ButtonHeight + 8f, leftW, 110f, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            VrButton host = Btn(p, 0, 98f, leftW, 80f, null, () => editingPort = false);
+            VrButton port = Btn(p, 0, 188f, leftW, 80f, null, () => editingPort = true);
+            // body frame of the live stream: +Z nadir (smo-vr/1, today's feeds) or the client's +Z zenith interface
+            VrButton frame = Btn(p, 0, 278f, leftW, 80f, null, () =>
+            {
+                AppSettings st = AppSettings.Current;
+                st.bodyFrame = st.LiveBodyFrame == BodyFrame.Kind.Nadir ? "zenith" : "nadir";
+                linkMessage = Loc.T("dl_frame_note");
+            }, VrUi.SmallText);
+            Btn(p, 0, 368f, leftW, 88f, "dl_connect", Connect);
+            TextMeshProUGUI msg = Txt(p, 0, 462f, leftW, PageH - 462f - VrUi.ButtonHeight - 4f, null, 24f, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
             Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
 
-            // number pad: big keys, no keyboard needed in the headset
+            // number pad: big keys, no keyboard needed in the headset (TCP address and port only)
             float kx = leftW + 30f, kw = (PageW - kx - 2f * 10f) / 3f, kh = 100f;
             string[] keys = { "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0" };
+            var keyButtons = new List<VrButton>();
             for (int i = 0; i < keys.Length; i++)
             {
                 string k = keys[i];
-                VrUi.Button(p, kx + (i % 3) * (kw + 10f), (i / 3) * (kh + 10f), kw, kh, k, () => { Type(k); RefreshNow(); }, VrUi.TitleText);
+                keyButtons.Add(VrUi.Button(p, kx + (i % 3) * (kw + 10f), (i / 3) * (kh + 10f), kw, kh, k, () => { Type(k); RefreshNow(); }, VrUi.TitleText));
             }
-            Btn(p, kx + 2f * (kw + 10f), 3f * (kh + 10f), kw, kh, "dl_delete", () => Type(null), VrUi.SmallText);
-            Btn(p, kx, 4f * (kh + 10f), PageW - kx, 88f, "dl_clear", () => { if (editingPort) editPort = ""; else editHost = ""; });
+            keyButtons.Add(Btn(p, kx + 2f * (kw + 10f), 3f * (kh + 10f), kw, kh, "dl_delete", () => Type(null), VrUi.SmallText));
+            keyButtons.Add(Btn(p, kx, 4f * (kh + 10f), PageW - kx, 88f, "dl_clear", () => { if (editingPort) editPort = ""; else editHost = ""; }));
 
             refreshers.Add(() =>
             {
                 if (page != Page.DataLink) return;
-                live.SetActive(wantTcp);
-                sample.SetActive(!wantTcp);
-                host.Label = Loc.T("dl_host") + ":  " + editHost + (!editingPort ? " _" : "");
-                port.Label = Loc.T("dl_port") + ":  " + editPort + (editingPort ? " _" : "");
-                host.SetActive(!editingPort);
-                port.SetActive(editingPort);
-                host.SetDisabled(!wantTcp);
-                port.SetDisabled(!wantTcp);
+                bool tcp = wantKind == VizController.SourceKind.TcpSocket;
+                bool ws = wantKind == VizController.SourceKind.WebSocket;
+                cloud.SetActive(ws);
+                live.SetActive(tcp);
+                sample.SetActive(wantKind == VizController.SourceKind.CsvFile);
+                AppSettings st = AppSettings.Current;
+                if (ws)
+                {
+                    host.Label = Loc.T("dl_url") + ":  " + st.url;
+                    port.Label = Loc.T("dl_url_note");
+                }
+                else
+                {
+                    host.Label = Loc.T("dl_host") + ":  " + editHost + (tcp && !editingPort ? " _" : "");
+                    port.Label = Loc.T("dl_port") + ":  " + editPort + (tcp && editingPort ? " _" : "");
+                }
+                host.SetActive(tcp && !editingPort);
+                port.SetActive(tcp && editingPort);
+                host.SetDisabled(!tcp);
+                port.SetDisabled(!tcp);
+                foreach (VrButton k in keyButtons) k.SetDisabled(!tcp);
+                frame.Label = Loc.T("dl_frame") + ":  " + Loc.T(st.LiveBodyFrame == BodyFrame.Kind.Zenith ? "dl_frame_zenith" : "dl_frame_nadir");
+                frame.SetActive(st.LiveBodyFrame == BodyFrame.Kind.Zenith);
+                frame.SetDisabled(wantKind == VizController.SourceKind.CsvFile);
                 IFrameSource src = viz.Source;
-                msg.text = (src != null ? Loc.T("dl_now", src.Description) + "\n" + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected") + "\n" : "") + linkMessage;
+                string now = src != null ? Loc.T("dl_now", src.Description) + "\n" + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected") : "";
+                if (src != null && !src.Connected && !string.IsNullOrEmpty(src.LastError)) now += " (" + src.LastError + ")";
+                msg.text = now + (linkMessage.Length > 0 ? "\n" + linkMessage : "");
             });
         }
 
@@ -493,8 +534,8 @@ namespace EOSAT1
             var pick = new VrButton[RequestClient.Names.Length];
             for (int i = 0; i < pick.Length; i++)
             {
-                string name = RequestClient.Names[i];   // the ICD names, sent unchanged
-                pick[i] = Btn(p, i * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, name, () =>
+                string name = RequestClient.Names[i];   // the ICD names, sent unchanged; the label follows the axis names shown
+                pick[i] = Btn(p, i * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, null, () =>
                 {
                     armedRequest = name;
                     armedAt = Time.unscaledTime;
@@ -510,8 +551,15 @@ namespace EOSAT1
 
             y += VrUi.ButtonHeight + VrUi.Gap;
             float listH = PageH - y - VrUi.ButtonHeight - VrUi.Gap;
-            TextMeshProUGUI list = Txt(p, 0, y, PageW, listH, null, VrUi.SmallText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            TextMeshProUGUI list = Txt(p, 0, y, PageW, listH, null, 24f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
             Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => { armedRequest = null; Show(Page.Info); });
+            // withdraw our newest PENDING request, and ask the server for the state of ours (ICD 7a; the stub rejects both)
+            VrButton withdraw = Btn(p, 240f + VrUi.Gap, PageH - VrUi.ButtonHeight, 360f, VrUi.ButtonHeight, "rq_withdraw", WithdrawNewest);
+            VrButton refresh = Btn(p, 600f + 2f * VrUi.Gap, PageH - VrUi.ButtonHeight, PageW - 600f - 2f * VrUi.Gap, VrUi.ButtonHeight, "rq_list", () =>
+            {
+                RequestClient r = ui.viz.Requests;
+                requestMessage = r != null && r.RequestList() ? Loc.T("rq_list_sent") : Loc.T("rq_not_connected");
+            });
 
             refreshers.Add(() =>
             {
@@ -520,26 +568,40 @@ namespace EOSAT1
                 if (armedRequest != null && Time.unscaledTime - armedAt > ConfirmWindowSeconds) armedRequest = null;
                 for (int i = 0; i < pick.Length; i++)
                 {
+                    pick[i].Label = RequestLabel(RequestClient.Names[i]);
                     pick[i].SetActive(armedRequest == RequestClient.Names[i]);
-                    pick[i].SetDisabled(rc == null);
+                    pick[i].SetDisabled(rc == null || !rc.Connected);
                 }
-                confirm.Label = armedRequest != null ? Loc.T("rq_confirm", Loc.T(armedRequest)) : Loc.T("rq_pick");
-                confirm.SetDisabled(armedRequest == null || rc == null);
+                confirm.Label = armedRequest != null ? Loc.T("rq_confirm", RequestLabel(armedRequest)) : Loc.T("rq_pick");
+                confirm.SetDisabled(armedRequest == null || rc == null || !rc.Connected);
+                withdraw.SetDisabled(rc == null || NewestPending(rc) == null);
+                refresh.SetDisabled(rc == null || !rc.Connected);
 
                 var sb = new System.Text.StringBuilder(400);
                 if (rc == null) sb.AppendLine(Loc.T("rq_off"));
                 else
                 {
-                    sb.AppendLine(Loc.T("dl_now", rc.Description) + "  -  " + Loc.T(rc.Connected ? "dl_connected" : "dl_not_connected"));
+                    sb.Append(Loc.T("dl_now", rc.Description) + "  -  " + Loc.T(rc.Connected ? "dl_connected" : "dl_not_connected"));
+                    if (!rc.Connected && rc.LastError.Length > 0) sb.Append(" (" + rc.LastError + ")");
+                    sb.AppendLine();
+                    sb.AppendLine(Loc.T("rq_fd_note"));
                     if (armedRequest != null)
-                        sb.AppendLine(Loc.T("rq_armed", Loc.T(armedRequest)));
+                        sb.AppendLine(Loc.T("rq_armed", RequestLabel(armedRequest)));
                     if (requestMessage.Length > 0) sb.AppendLine(requestMessage);
                     List<RequestClient.Entry> entries = rc.Snapshot();
                     if (entries.Count == 0) sb.AppendLine(Loc.T("rq_none"));
-                    for (int i = Math.Max(0, entries.Count - 4); i < entries.Count; i++)
+                    double now = Clock.Now();
+                    for (int i = Math.Max(0, entries.Count - 3); i < entries.Count; i++)
                     {
                         RequestClient.Entry e = entries[i];
-                        sb.Append(e.Id.Length > 0 ? e.Id : "--").Append("  ").Append(Loc.T(e.Request)).Append("  ").Append(e.State);
+                        sb.Append(e.Id.Length > 0 ? e.Id : "--").Append("  ").Append(RequestLabel(e.Request)).Append("  ").Append(e.State);
+                        if (e.IsOpen)
+                        {
+                            double age = now - e.CreatedAt;
+                            sb.Append("  ").Append(Loc.T("rq_age", (int)(age / 60), (int)(age % 60),
+                                (int)Math.Max(0, (RequestClient.ExpiresAfterSeconds - age) / 60)));
+                        }
+                        if (e.WithdrawAsked) sb.Append("  (").Append(Loc.T("rq_withdrawing")).Append(")");
                         if (e.TcSeq >= 0) sb.Append("  (tc_seq ").Append(e.TcSeq.ToString(CultureInfo.InvariantCulture)).Append(")");
                         if (e.Duplicate) sb.Append("  (duplicate)");
                         if (e.Note.Length > 0) sb.Append("  - ").Append(e.Note);
@@ -549,6 +611,33 @@ namespace EOSAT1
                 }
                 list.text = sb.ToString();
             });
+        }
+
+        /// <summary>The label of a request in the axis names shown: the wings follow AxisConvention (wing_py is -Y in the
+        /// client's frame); the name sent on the wire never changes.</summary>
+        static string RequestLabel(string name)
+        {
+            if (name == "deploy_wing_py") return Loc.T("rq_wing", AxisConvention.WingLabel(true));
+            if (name == "deploy_wing_my") return Loc.T("rq_wing", AxisConvention.WingLabel(false));
+            return Loc.T(name);
+        }
+
+        static RequestClient.Entry NewestPending(RequestClient rc)
+        {
+            List<RequestClient.Entry> all = rc.Snapshot();
+            for (int i = all.Count - 1; i >= 0; i--)
+                if (all[i].State == "PENDING" && all[i].Id.Length > 0 && !all[i].WithdrawAsked) return all[i];
+            return null;
+        }
+
+        void WithdrawNewest()
+        {
+            RequestClient rc = ui.viz.Requests;
+            RequestClient.Entry e = rc != null ? NewestPending(rc) : null;
+            if (e == null) { requestMessage = Loc.T("rq_wd_not_pending"); return; }
+            string why = rc.TryWithdraw(e.Id);
+            requestMessage = why == null ? Loc.T("rq_wd_sent", e.Id) : Loc.T(why);
+            ui.viz.LogNote("withdraw " + e.Id + ": " + (why == null ? "sent" : "not sent (" + why + ")"));
         }
 
         void ConfirmRequest()
@@ -574,21 +663,11 @@ namespace EOSAT1
             armedRequest = null;
         }
 
-        void Type(string key)
-        {
-            linkMessage = "";
-            string s = editingPort ? editPort : editHost;
-            if (key == null) { if (s.Length > 0) s = s.Substring(0, s.Length - 1); }
-            else if (editingPort) { if (key != "." && s.Length < 5) s += key; }
-            else if (s.Length < 15) s += key;
-            if (editingPort) editPort = s; else editHost = s;
-        }
-
         void Connect()
         {
             VizController viz = ui.viz;
             AppSettings st = AppSettings.Current;
-            if (wantTcp)
+            if (wantKind == VizController.SourceKind.TcpSocket)
             {
                 int port;
                 System.Net.IPAddress ip;
@@ -602,6 +681,14 @@ namespace EOSAT1
                 st.host = editHost;
                 st.port = port;
             }
+            else if (wantKind == VizController.SourceKind.WebSocket)
+            {
+                // the addresses come from the settings file (cloud by default): too long to type in the headset
+                if (!AppSettings.IsWsUrl(st.url)) { linkMessage = Loc.T("dl_bad"); return; }
+                viz.sourceKind = VizController.SourceKind.WebSocket;
+                viz.wsUrl = st.url.Trim();
+                st.source = "ws";
+            }
             else
             {
                 viz.sourceKind = VizController.SourceKind.CsvFile;
@@ -611,6 +698,17 @@ namespace EOSAT1
             if (src == null) { linkMessage = Loc.T("dl_bad"); return; }
             viz.UseSource(src);
             linkMessage = st.Save() ? Loc.T("dl_saved") : "";
+        }
+
+        void Type(string key)
+        {
+            if (wantKind != VizController.SourceKind.TcpSocket) return;
+            linkMessage = "";
+            string s = editingPort ? editPort : editHost;
+            if (key == null) { if (s.Length > 0) s = s.Substring(0, s.Length - 1); }
+            else if (editingPort) { if (key != "." && s.Length < 5) s += key; }
+            else if (s.Length < 15) s += key;
+            if (editingPort) editPort = s; else editHost = s;
         }
 
         // ------------------------------------------------------------------ every frame

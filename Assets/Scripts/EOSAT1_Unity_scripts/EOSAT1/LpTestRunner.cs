@@ -361,7 +361,7 @@ namespace EOSAT1
             if (sorted) sb.AppendLine("  result: PASS (the bus has the ICD proportions)");
             else sb.AppendLine("  result: FAIL - a bus dimension differs from the ICD by more than 5 % (see the sorted lines)");
             if (sorted && !mapped)
-                sb.AppendLine("  note: the 0.10 m and 0.23 m sides lie on different axes than the ICD labels (X = 0.100 flight, Y = 0.226 wing axis). If the lens faces the Earth at nadir the camera axis is right; confirm the wing and flight axes with the ICD and the client.");
+                sb.AppendLine("  note: the 0.10 m and 0.23 m sides lie on different axes than the ICD labels (X = 0.100 flight, Y = 0.226 wing axis). If the lens faces the Earth at nadir the camera axis is right; the client confirmed on 18 Nov 2026 that the panels deploy along +/-Y and X is the line of flight.");
             if (!wholeSame)
                 sb.AppendLine("  note: the whole Base variant is bigger than the bus, so something besides the body is in it (an antenna rod?). Re-export Base without it if it should be body-only.");
             report = sb.ToString();
@@ -1075,10 +1075,30 @@ namespace EOSAT1
 
         void SaveReport()
         {
-            string path = Path.Combine(Application.persistentDataPath, "lp_report_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".txt");
-            File.WriteAllText(path, report);
+            string path = WriteReportFile(report);
             GUIUtility.systemCopyBuffer = report;
             report += "\n\n(saved to " + path + " and copied to the clipboard)";
+        }
+
+        /// <summary>
+        /// Writes a report to vr_logs (next to the project, or next to the .exe), where the team finds the other logs;
+        /// falls back to Unity's per-user data folder. Returns the path.
+        /// </summary>
+        public static string WriteReportFile(string text)
+        {
+            string name = "lp_report_" + DateTime.Now.ToString("yyyyMMdd_HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".txt";
+            try
+            {
+                string path = Path.Combine(AppInfo.LogFolder, name);
+                File.WriteAllText(path, text);
+                return path;
+            }
+            catch (Exception)
+            {
+                string path = Path.Combine(Application.persistentDataPath, name);
+                try { File.WriteAllText(path, text); } catch (Exception) { }
+                return path;
+            }
         }
 
         // ------------------------------------------------------------------ on-screen controls
@@ -1102,6 +1122,7 @@ namespace EOSAT1
             {
                 Run(RunAllOffline);
                 Debug.Log("EOSAT1 LP REPORT\n" + report);
+                WriteReportFile(report);
                 key.Use();
             }
             else if (key.type == EventType.KeyDown && key.keyCode == KeyCode.F8)
@@ -1144,8 +1165,9 @@ namespace EOSAT1
                 if (GUILayout.Button("Test 6   LP4: four views", btn)) Run(RunFourViews);
                 if (GUILayout.Button("Test 10   LP1: Earth map orientation", btn)) Run(RunEarthMap);
                 if (GUILayout.Button("Test 7 helper: text contrast", btn)) Run(RunContrast);
-                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-18 (about 1 minute)", btn)) RunExtended();
+                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-19 (about 2 minutes)", btn)) RunExtended();
                 if (GUILayout.Button("Test 18   ICD issue 2: fixed flaps, power block", btn)) Run(RunIssue2);
+                if (GUILayout.Button("Test 19   client's frames: zenith stream, schema guard, wing labels", btn)) Run(RunClientFrames);
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Show 300 s", btn)) ShowMoment(300);
                 if (GUILayout.Button("Show 2500 s", btn)) ShowMoment(2500);

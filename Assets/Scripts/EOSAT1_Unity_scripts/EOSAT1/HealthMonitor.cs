@@ -77,6 +77,12 @@ namespace EOSAT1
                 Level = HealthLevel.Disconnected;
                 Message = "No connection to the data source";
             }
+            else if (src is FrameSourceBase && ((FrameSourceBase)src).SchemaBlocked)
+            {
+                // frames from a stream in another body frame / schema are refused rather than drawn turned 180 deg
+                Level = HealthLevel.BadData;
+                Message = "The stream uses another interface - frames not drawn; set the body frame on the Data link page";
+            }
             else if (src.FramesReceived == 0)
             {
                 Level = HealthLevel.WaitingForData;

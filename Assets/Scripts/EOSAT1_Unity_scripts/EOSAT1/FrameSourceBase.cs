@@ -55,6 +55,18 @@ namespace EOSAT1
 
         protected volatile bool connected;
         protected volatile bool running;
+        volatile bool schemaBlocked;               // the last hello was a schema this client does not read
+
+        /// <summary>Body frame of this source's stream (live links take it from the settings; files are always Nadir).</summary>
+        public BodyFrame.Kind InputFrame = BodyFrame.Kind.Nadir;
+        /// <summary>Zenith streams only: the stream names the wings by the spacecraft's own sides (see BodyFrame).</summary>
+        public bool SwapSideNames;
+
+        /// <summary>True while state frames are refused because the stream announced another schema (see FrameParser).</summary>
+        public bool SchemaBlocked { get { return schemaBlocked; } }
+
+        /// <summary>Call when a new connection opens: its own hello decides again whether its frames are read.</summary>
+        protected void ResetLinkState() { schemaBlocked = false; }
 
         public abstract string Description { get; }
         public abstract void Start();
@@ -93,7 +105,20 @@ namespace EOSAT1
         {
             StateFrame f;
             string err;
-            ParseKind kind = FrameParser.Parse(line, out f, out err);
+            ParseKind kind = FrameParser.Parse(line, InputFrame, SwapSideNames, out f, out err);
+
+            // A hello with a schema we do not read (for example a +Z zenith stream while the body frame is set to nadir):
+            // its frames would be drawn with the wrong axes (the spacecraft turned 180 deg), so they are refused until a
+            // connection sends a hello we do read. Each refused frame counts as a bad line, so the data warning shows.
+            if (kind == ParseKind.Bad && err != null && err.StartsWith(FrameParser.SchemaErrorPrefix, StringComparison.Ordinal))
+                schemaBlocked = true;
+            else if (kind == ParseKind.Hello)
+                schemaBlocked = false;
+            else if (kind == ParseKind.State && schemaBlocked)
+            {
+                kind = ParseKind.Bad;
+                err = FrameParser.SchemaErrorPrefix + ": frames not drawn (set the body frame to match the stream)";
+            }
 
             switch (kind)
             {

@@ -47,7 +47,7 @@ namespace EOSAT1
 
         void OnFrame(StateFrame f)
         {
-            if (!recordLiveSessions || !(viz.Source is TcpFrameSource) || string.IsNullOrEmpty(f.RawJson)) return;
+            if (!recordLiveSessions || !(viz.Source is TcpFrameSource || viz.Source is WsFrameSource) || string.IsNullOrEmpty(f.RawJson)) return;
             try
             {
                 if (writer == null) Open();

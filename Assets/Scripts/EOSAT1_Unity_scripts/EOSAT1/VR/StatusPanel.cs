@@ -98,8 +98,8 @@ namespace EOSAT1
             title.text = Loc.T("status");
             names[0].text = Loc.T("st_position");
             names[1].text = Loc.T("st_sunlight");
-            names[2].text = Loc.T("st_wing_a");
-            names[3].text = Loc.T("st_wing_b");
+            names[2].text = Loc.T("st_wing", AxisConvention.WingLabel(true));      // wing_py: ICD +Y, the client's -Y
+            names[3].text = Loc.T("st_wing", AxisConvention.WingLabel(false));
             names[4].text = Loc.T("st_antenna");
             names[5].text = Loc.T("st_aocs");
             names[6].text = Loc.T("st_mission");
@@ -165,8 +165,9 @@ namespace EOSAT1
             values[2].text = WingText(f.WingPy);
             values[3].text = WingText(f.WingMy);
             // the power of each wing goes under its name (left column), so it never covers the deployment bar
-            names[2].text = Loc.T("st_wing_a") + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingPyW) : "");
-            names[3].text = Loc.T("st_wing_b") + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingMyW) : "");
+            // rows 2 / 3 are always the data's wing_py / wing_my; only the side named follows the axis names shown
+            names[2].text = Loc.T("st_wing", AxisConvention.WingLabel(true)) + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingPyW) : "");
+            names[3].text = Loc.T("st_wing", AxisConvention.WingLabel(false)) + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingMyW) : "");
             SetBar(barA, f.WingPy);
             SetBar(barB, f.WingMy);
 
@@ -184,7 +185,8 @@ namespace EOSAT1
             values[6].text = string.IsNullOrEmpty(f.ScMode) ? Loc.T("st_not_sent")
                 : f.ScMode + (string.IsNullOrEmpty(f.Phase) ? "" : "  (" + f.Phase + ")");
 
-            values[7].text = pw == null ? Loc.T("st_not_sent")
+            // channel 2 is optional (client, 18 Nov 2026): "off" is a normal state, not missing data
+            values[7].text = pw == null ? (f.Power == null && !viz.PowerOn ? Loc.T("st_power_off") : Loc.T("st_not_sent"))
                 : Loc.T("st_power_val", pw.GeneratedW, pw.ConsumedW) + (pw.HasBattery ? Loc.T("st_battery", pw.BatterySocPct) : "");
         }
 

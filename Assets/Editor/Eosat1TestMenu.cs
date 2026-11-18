@@ -40,7 +40,7 @@ namespace EOSAT1.EditorTools
             p.StartRun(seconds);
         }
 
-        [MenuItem("EOSAT1/Tests/Run the new-feature tests 11-18 (about 1 minute)")]
+        [MenuItem("EOSAT1/Tests/Run the new-feature tests 11-19 (about 2 minutes)")]
         static void RunNew()
         {
             LpTestRunner r = Runner();

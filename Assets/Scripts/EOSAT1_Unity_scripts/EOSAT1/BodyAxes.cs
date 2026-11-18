@@ -8,7 +8,7 @@ namespace EOSAT1
     /// from the data can be read at a glance. Each arrow has its letter at the tip; a thinner, dimmer line carries
     /// on through the centre on the negative side.
     ///
-    /// Which direction is called X, Y or Z is NOT decided here: it comes from AxisConvention (open question Q1),
+    /// Which direction is called X, Y or Z is NOT decided here: it comes from AxisConvention (the client's frame since 18 Nov 2026, +Z zenith),
     /// the one place that holds the display convention. The directions themselves are ICD body directions put
     /// through AxisConverter, like everything else.
     ///

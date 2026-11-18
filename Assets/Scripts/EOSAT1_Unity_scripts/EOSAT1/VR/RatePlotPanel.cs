@@ -14,7 +14,8 @@ namespace EOSAT1
     /// quaternion. Three lines give the rate about the three axes drawn on the spacecraft, in the same colours
     /// and with the same letters (AxisConvention decides the letters), plus the total rate. The latest values are
     /// also written out, so the plot can be checked against the data: in the nadir hold of the sample orbit the
-    /// rate is 0.0635 deg/s about the wing axis (ICD body Y) and zero about the other two.
+    /// spacecraft spins slowly about Y, the solar-panel axis (client, 18 Nov 2026): the data is (0, -0.0635, 0) deg/s
+    /// in ICD body axes, shown as +0.0635 deg/s about Y in the client's axis names (Y = ICD -Y), and zero about X and Z.
     ///
     /// The time axis is simulator time: the last 'windowSeconds' of the data that has been shown. A jump in time
     /// (scrubbing, restart, loop) starts the plot again.

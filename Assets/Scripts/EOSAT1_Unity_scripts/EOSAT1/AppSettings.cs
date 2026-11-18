@@ -11,37 +11,67 @@ namespace EOSAT1
     /// VR menu, and can be edited in Notepad. An empty value means "use the value set in the Unity scene".
     ///
     /// Command line switches win over the file for that run:
-    ///   -source csv|tcp    -host 192.168.1.20    -port 8100    -groundtrack https://...
-    ///   -team Artemis3-GP4    -axes client|icd    -powerport 8102    -requestport 8104    -requesthost 192.168.1.20
+    ///   -source csv|tcp|ws    -host 192.168.1.20    -port 8100    -url wss://ops.c2o.live/vr
+    ///   -powerurl wss://ops.c2o.live/vr/power    -requesturl wss://ops.c2o.live/vr/requests
+    ///   -powerport 8102    -requestport 8104    -requesthost 192.168.1.20    (TCP fallback; giving one also turns it on)
+    ///   -groundtrack https://wall.c2o.live    -team Artemis3-GP4    -axes client|icd    -bodyframe nadir|zenith
     ///
-    /// The ICD issue-2 extras are OFF unless a port is given (0 = off), because the client has not yet said whether
-    /// channels 2 and 3 are wanted on Design Day: -powerport 8102 reads the power channel (ICD section 5a) and
-    /// -requestport 8104 turns on the deployment-request page (ICD section 7a).
+    /// Design Day (client, 18 Nov 2026): the cloud WebSocket addresses, source "ws". TCP stays as the fallback (the
+    /// client's laptop on the cyber-range network). Channels 2 (power) and 3 (requests) are optional: power is on only
+    /// when powerOn is true, and requests only while the "Flight director present" switch is on in the VR menu
+    /// (requestsAtStart turns it on at start, for testing against vr_stub.py).
     /// </summary>
     [Serializable]
     public class AppSettings
     {
-        [Tooltip("\"tcp\" = live simulator / vr_stub.py, \"csv\" = the sample file built into the app, empty = as set in the scene")]
+        public const string CloudStateUrl = "wss://ops.c2o.live/vr";
+        public const string CloudPowerUrl = "wss://ops.c2o.live/vr/power";
+        public const string CloudRequestUrl = "wss://ops.c2o.live/vr/requests";
+        public const string ClientGroundTrackUrl = "https://wall.c2o.live";
+        public const string DefaultTeam = "Artemis3-GP4";
+
+        [Tooltip("\"ws\" = WebSocket (cloud, Design Day), \"tcp\" = TCP (simulator laptop / vr_stub.py), \"csv\" = the sample file built into the app, empty = as set in the scene")]
         public string source = "";
+        [Tooltip("TCP channel 1: address of the simulator or vr_stub.py")]
         public string host = "";
+        [Tooltip("TCP channel 1 port, normally 8100")]
         public int port = 0;
-        [Tooltip("Address of the client's own ground-track view (G6). Empty until the client provides it.")]
-        public string groundTrackUrl = "";
+        [Tooltip("WebSocket channel 1 (state). Cloud: wss://ops.c2o.live/vr; vr_stub.py: ws://<address>:8101/vr")]
+        public string url = CloudStateUrl;
+        [Tooltip("WebSocket channel 2 (power). Cloud: wss://ops.c2o.live/vr/power; vr_stub.py: ws://<address>:8103/vr")]
+        public string powerUrl = CloudPowerUrl;
+        [Tooltip("WebSocket channel 3 (requests). Cloud: wss://ops.c2o.live/vr/requests; vr_stub.py: ws://<address>:8105/vr/requests")]
+        public string requestUrl = CloudRequestUrl;
+        [Tooltip("Show channel 2 (power). Optional (client, 18 Nov 2026).")]
+        public bool powerOn = false;
+        [Tooltip("Start with the request page on (\"Flight director present\"). Normally false: switch it on in the menu when the flight director is there.")]
+        public bool requestsAtStart = false;
+        [Tooltip("TCP channel 2 (power) port, normally 8102")]
+        public int powerPort = 8102;
+        [Tooltip("TCP channel 3 (requests) port, normally 8104")]
+        public int requestPort = 8104;
+        [Tooltip("Host of the TCP request channel (it runs on the MCS host). Empty = the same address as the data link.")]
+        public string requestHost = "";
+        [Tooltip("The client's ground track web page (live sim only).")]
+        public string groundTrackUrl = ClientGroundTrackUrl;
+        [Tooltip("Show a picture of the ground track page on the headset panel, refreshed every groundTrackSnapshotSeconds (needs Microsoft Edge). Off = open it in the PC browser only.")]
+        public bool groundTrackSnapshot = false;
+        public int groundTrackSnapshotSeconds = 15;
         [Tooltip("\"en\" or \"fr\"")]
         public string language = "en";
-        [Tooltip("Team name sent in the status line and in requests (max 32 characters). Empty = the name set in the scene. Still to be confirmed with the client.")]
-        public string team = "";
-        [Tooltip("Which axis names to show: \"client\" (Y up, 10 Nov 2026) or \"icd\" (+Y wing, +Z nadir). Empty = as set in AxisConvention. Open question for the client.")]
-        public string axes = "";
-        [Tooltip("ICD channel 2 (power) TCP port, normally 8102. 0 = off.")]
-        public int powerPort = 0;
-        [Tooltip("ICD channel 3 (deployment requests) TCP port, normally 8104. 0 = off (no request page).")]
-        public int requestPort = 0;
-        [Tooltip("Host of the request channel (it runs on the MCS host). Empty = the same address as the data link.")]
-        public string requestHost = "";
+        [Tooltip("Team name sent in the status line and in requests (max 32 characters). Empty = the name set in the scene.")]
+        public string team = DefaultTeam;
+        [Tooltip("Which axis names to show: \"client\" (+Z zenith, Y panel axis, X flight; client 18 Nov 2026) or \"icd\" (smo-vr/1: +Y wing, +Z nadir).")]
+        public string axes = "client";
+        [Tooltip("Body frame of the LIVE stream: \"nadir\" (smo-vr/1, +Z nadir: vr_stub.py and today's cloud) or \"zenith\" (the client's +Z zenith interface).")]
+        public string bodyFrame = "nadir";
+        [Tooltip("Zenith streams only: true if the stream names the wings by the spacecraft's own sides (to be confirmed with the client).")]
+        public bool zenithSwapsSideNames = false;
 
-        public bool HasSource { get { return source == "tcp" || source == "csv"; } }
+        public bool HasSource { get { return source == "tcp" || source == "csv" || source == "ws"; } }
         public bool UseTcp { get { return source == "tcp"; } }
+        public bool UseWs { get { return source == "ws"; } }
+        public BodyFrame.Kind LiveBodyFrame { get { return BodyFrame.FromSetting(bodyFrame); } }
 
         static AppSettings current;
 
@@ -57,6 +87,14 @@ namespace EOSAT1
                 if (current == null) current = Load();
                 return current;
             }
+        }
+
+        /// <summary>True for a ws:// or wss:// address that .NET can open.</summary>
+        public static bool IsWsUrl(string u)
+        {
+            Uri parsed;
+            return !string.IsNullOrEmpty(u) && Uri.TryCreate(u.Trim(), UriKind.Absolute, out parsed)
+                && (parsed.Scheme == "ws" || parsed.Scheme == "wss") && !string.IsNullOrEmpty(parsed.Host);
         }
 
         static AppSettings Load()
@@ -79,21 +117,36 @@ namespace EOSAT1
             v = AppInfo.CommandLineValue("-port");
             int p;
             if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) s.port = p;
+            v = AppInfo.CommandLineValue("-url");
+            if (v != null) s.url = v;
+            v = AppInfo.CommandLineValue("-powerurl");
+            if (v != null) { s.powerUrl = v; s.powerOn = true; }
+            v = AppInfo.CommandLineValue("-requesturl");
+            if (v != null) { s.requestUrl = v; s.requestsAtStart = true; }
             v = AppInfo.CommandLineValue("-groundtrack");
             if (v != null) s.groundTrackUrl = v;
             v = AppInfo.CommandLineValue("-team");
             if (v != null) s.team = v;
             v = AppInfo.CommandLineValue("-axes");
             if (v != null) s.axes = v.ToLowerInvariant();
+            v = AppInfo.CommandLineValue("-bodyframe");
+            if (v != null) s.bodyFrame = v.ToLowerInvariant();
             v = AppInfo.CommandLineValue("-powerport");
-            if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) s.powerPort = p;
+            if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) { s.powerPort = p; s.powerOn = p > 0; }
             v = AppInfo.CommandLineValue("-requestport");
-            if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) s.requestPort = p;
+            if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) { s.requestPort = p; s.requestsAtStart = p > 0; }
             v = AppInfo.CommandLineValue("-requesthost");
             if (v != null) s.requestHost = v;
-            if (s.axes != "client" && s.axes != "icd") s.axes = "";
-            if (s.powerPort < 0 || s.powerPort > 65535) s.powerPort = 0;
-            if (s.requestPort < 0 || s.requestPort > 65535) s.requestPort = 0;
+
+            if (s.axes != "client" && s.axes != "icd") s.axes = "client";
+            s.bodyFrame = BodyFrame.ToSetting(BodyFrame.FromSetting(s.bodyFrame));
+            // a settings file from before 18 Nov 2026 used port 0 for "off": keep the standard ports as the endpoints
+            if (s.powerPort <= 0 || s.powerPort > 65535) s.powerPort = 8102;
+            if (s.requestPort <= 0 || s.requestPort > 65535) s.requestPort = 8104;
+            if (string.IsNullOrEmpty(s.url)) s.url = CloudStateUrl;
+            if (string.IsNullOrEmpty(s.powerUrl)) s.powerUrl = CloudPowerUrl;
+            if (string.IsNullOrEmpty(s.requestUrl)) s.requestUrl = CloudRequestUrl;
+            if (s.groundTrackSnapshotSeconds < 5) s.groundTrackSnapshotSeconds = 5;
             if (s.language != "fr") s.language = "en";
             return s;
         }

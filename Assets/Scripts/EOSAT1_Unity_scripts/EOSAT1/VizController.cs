@@ -36,7 +36,7 @@ namespace EOSAT1
     /// </summary>
     public class VizController : MonoBehaviour
     {
-        public enum SourceKind { CsvFile, TcpSocket }
+        public enum SourceKind { CsvFile, TcpSocket, WebSocket }
 
         // Text colours and panel opacity. Used by the overlay and by the contrast check (DC25).
         public const float PanelAlpha = 0.75f;
@@ -50,6 +50,8 @@ namespace EOSAT1
         public float csvFramesPerSecond = 5f;
         public string host = "127.0.0.1";
         public int port = 8100;
+        [Tooltip("WebSocket channel 1. Design Day (client, 18 Nov 2026): wss://ops.c2o.live/vr")]
+        public string wsUrl = AppSettings.CloudStateUrl;
 
         [Header("Scene objects")]
         public Transform spacecraft;      // empty parent; this script rotates it
@@ -89,8 +91,8 @@ namespace EOSAT1
         public string teamName = "Artemis3-GP4";
 
         IFrameSource source;
-        // ICD issue-2 extras, both OFF unless a port is set in the settings / command line (see AppSettings)
-        TcpFrameSource powerSource;          // channel 2: only its power block is used; frames and status stay on channel 1
+        // ICD issue-2 extras, both optional (client, 18 Nov 2026) and OFF unless switched on (see AppSettings, VR menu)
+        IFrameSource powerSource;            // channel 2 (TCP or WebSocket): only its power block is used; frames and status stay on channel 1
         PowerData latestPower;
         double latestPowerAt = double.NegativeInfinity;
         /// <summary>Channel-3 deployment requests (null when off). The flight director decides; nothing is commanded here.</summary>
@@ -106,6 +108,9 @@ namespace EOSAT1
         float fps = 60f;
         float baseSunIntensity = 1f;
         float nadirErrorDeg;
+        double flippedSince = -1;            // live check: imager pointing away from the Earth while the data says NADIR
+        bool flipNoted;
+        bool requestsOn;
         bool havePose;
         bool showInfo;
         public bool hideInterfaceFor2D = false;
@@ -120,6 +125,18 @@ namespace EOSAT1
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");   // URP
         static readonly int ColorId = Shader.PropertyToID("_Color");           // built-in
         const double SunAngularDiameterDeg = 0.533;
+
+        /// <summary>
+        /// "Flight director present": channel 3 (requests) is connected and the request page is usable only while this is on.
+        /// The client answers requests only during his visit and the joint test (18 Nov 2026), so it starts off
+        /// (AppSettings.requestsAtStart turns it on at start, for testing against vr_stub.py).
+        /// </summary>
+        public bool RequestsOn { get { return requestsOn; } set { if (requestsOn == value) return; requestsOn = value; LogNote("flight director present: " + (value ? "ON" : "OFF")); StartExtras(); } }
+        /// <summary>Channel 2 (power) wanted; saved in the settings.</summary>
+        public bool PowerOn { get { return AppSettings.Current.powerOn; } set { if (AppSettings.Current.powerOn == value) return; AppSettings.Current.powerOn = value; AppSettings.Current.Save(); StartExtras(); } }
+        /// <summary>True when the camera face has pointed away from the Earth for 10 s while the data says NADIR: the stream
+        /// is probably in the +Z zenith frame while the app reads it as +Z nadir (or the other way round).</summary>
+        public bool FrameLooksFlipped { get; private set; }
 
         /// <summary>Radius the Earth object is scaled to: WGS84 equatorial with EarthMesh, otherwise earthRadiusKm.</summary>
         public float EarthScaleRadiusKm { get { return earthMesh != null ? EarthMesh.EquatorialRadiusKm : earthRadiusKm; } }
@@ -182,7 +199,17 @@ namespace EOSAT1
         {
             if (sourceKind == SourceKind.CsvFile)
                 return csvFile != null ? new CsvFrameSource(csvFile.text, csvFramesPerSecond, true) : null;
-            return new TcpFrameSource(host, port);
+            AppSettings st = AppSettings.Current;
+            FrameSourceBase live;
+            if (sourceKind == SourceKind.WebSocket)
+            {
+                if (!AppSettings.IsWsUrl(wsUrl)) return null;
+                live = new WsFrameSource(wsUrl);
+            }
+            else live = new TcpFrameSource(host, port);
+            live.InputFrame = st.LiveBodyFrame;            // files and recordings are always smo-vr/1 (+Z nadir)
+            live.SwapSideNames = st.zenithSwapsSideNames;
+            return live;
         }
 
         void Start()
@@ -228,6 +255,7 @@ namespace EOSAT1
             {
                 foreach (Collider c in sunDisc.GetComponentsInChildren<Collider>()) Destroy(c);
                 sunRenderers = sunDisc.GetComponentsInChildren<Renderer>();
+                foreach (Renderer r in sunRenderers) r.enabled = false;     // shown from the first frame (it has no place before)
                 sunBaseColors = new Color[sunRenderers.Length];
                 sunBlock = new MaterialPropertyBlock();
                 for (int i = 0; i < sunRenderers.Length; i++)
@@ -242,8 +270,17 @@ namespace EOSAT1
                 }
             }
 
+            // Until the first frame arrives (for example while the cloud link is still connecting), put the Earth where it
+            // will roughly be: true size, about 500 km below. Left at its scene position it can cover the VR menu, and then
+            // the Data link page (to switch to the sample file) cannot be reached.
+            if (earth != null)
+            {
+                earth.localScale = Vector3.one * (2f * EarthScaleRadiusKm * kmToUnits);
+                earth.position = Vector3.down * ((EarthScaleRadiusKm + 500f) * kmToUnits);
+            }
+
             // Placeholder cube (only when there is no real model): ICD bus 0.100 x 0.226 x 0.366 m.
-            // Body +Z (camera face) is Unity +Y, body +Y (wing axis) is Unity +Z.
+            // ICD body +Z (camera face; -Z in the client's frame) is Unity +Y, ICD body +Y (wing axis) is Unity +Z.
             if (spacecraftModel == null && spacecraftBody != null)
                 spacecraftBody.localScale = new Vector3(0.100f, 0.366f, 0.226f) * modelScale;
 
@@ -264,9 +301,11 @@ namespace EOSAT1
             // Settings saved from an earlier run (or given on the command line) replace the Inspector values,
             // so the host, port and source can be changed without rebuilding (G9).
             AppSettings st = AppSettings.Current;
-            if (st.HasSource) sourceKind = st.UseTcp ? SourceKind.TcpSocket : SourceKind.CsvFile;
+            if (st.HasSource) sourceKind = st.UseWs ? SourceKind.WebSocket : st.UseTcp ? SourceKind.TcpSocket : SourceKind.CsvFile;
             if (!string.IsNullOrEmpty(st.host)) host = st.host;
             if (st.port > 0) port = st.port;
+            if (AppSettings.IsWsUrl(st.url)) wsUrl = st.url.Trim();
+            requestsOn = st.requestsAtStart;
 
             source = MakeConfiguredSource();
             if (source == null)
@@ -278,8 +317,8 @@ namespace EOSAT1
 
             health.Team = CleanTeam(!string.IsNullOrEmpty(st.team) ? st.team : teamName);
             health.IsDeploymentShown = spacecraftModel != null;
-            if (st.axes == "icd") AxisConvention.Use(AxisConvention.Kind.Icd);              // open question: no new default here
-            else if (st.axes == "client") AxisConvention.Use(AxisConvention.Kind.ClientNov10);
+            // axis NAMES only (the data is read the same way): the client's frame by default (18 Nov 2026), ICD names on request
+            AxisConvention.Use(st.axes == "icd" ? AxisConvention.Kind.Icd : AxisConvention.Kind.Client);
             source.Start();
             StartExtras();
         }
@@ -291,31 +330,51 @@ namespace EOSAT1
             return t.Length > 32 ? t.Substring(0, 32) : t;
         }
 
-        /// <summary>(Re)start the channel-2 power reader and the channel-3 request link from the settings.</summary>
+        /// <summary>
+        /// (Re)start the channel-2 power reader and the channel-3 request link from the settings. Both use the same
+        /// transport as channel 1: WebSocket (powerUrl / requestUrl) when the data link is WebSocket, otherwise TCP
+        /// (powerPort / requestPort on the same host, or requestHost).
+        /// </summary>
         void StartExtras()
         {
             AppSettings st = AppSettings.Current;
+            bool ws = source is WsFrameSource;
+            bool live = ws || source is TcpFrameSource;
+
             if (powerSource != null) { powerSource.Dispose(); powerSource = null; }
             latestPower = null;
-            if (st.powerPort > 0 && source is TcpFrameSource)
+            if (st.powerOn && live)
             {
-                powerSource = new TcpFrameSource(host, st.powerPort);
-                powerSource.Start();
-                LogNote("power channel: " + powerSource.Description);
-            }
-
-            string rqHost = !string.IsNullOrEmpty(st.requestHost) ? st.requestHost : host;
-            if (st.requestPort > 0)
-            {
-                if (Requests == null || Requests.Host != rqHost || Requests.Port != st.requestPort)
+                FrameSourceBase p = null;
+                if (ws) { if (AppSettings.IsWsUrl(st.powerUrl)) p = new WsFrameSource(st.powerUrl.Trim()); }
+                else p = new TcpFrameSource(host, st.powerPort);
+                if (p != null)
                 {
-                    if (Requests != null) Requests.Dispose();
-                    Requests = new RequestClient(rqHost, st.requestPort, health.Team);
-                    Requests.Start();
-                    LogNote("request channel: " + Requests.Description);
+                    p.InputFrame = st.LiveBodyFrame;
+                    p.SwapSideNames = st.zenithSwapsSideNames;
+                    powerSource = p;
+                    powerSource.Start();
+                    LogNote("power channel: " + powerSource.Description);
                 }
             }
-            else if (Requests != null) { Requests.Dispose(); Requests = null; }
+
+            string endpoint = null;
+            if (requestsOn && live)
+            {
+                if (ws) endpoint = AppSettings.IsWsUrl(st.requestUrl) ? st.requestUrl.Trim() : null;
+                else endpoint = "tcp://" + (!string.IsNullOrEmpty(st.requestHost) ? st.requestHost : host) + ":" + st.requestPort;
+            }
+            if (endpoint == null)
+            {
+                if (Requests != null) { Requests.Dispose(); Requests = null; LogNote("request channel: off"); }
+                return;
+            }
+            if (Requests != null && Requests.Endpoint == endpoint) return;
+            if (Requests != null) Requests.Dispose();
+            if (ws) Requests = new RequestClient(endpoint, health.Team);
+            else Requests = new RequestClient(!string.IsNullOrEmpty(st.requestHost) ? st.requestHost : host, st.requestPort, health.Team);
+            Requests.Start();
+            LogNote("request channel: " + Requests.Description);
         }
 
         /// <summary>
@@ -434,6 +493,7 @@ namespace EOSAT1
                     for (int i = 0; i < sunRenderers.Length; i++)
                     {
                         if (sunRenderers[i] == null) continue;
+                        if (!sunRenderers[i].enabled) sunRenderers[i].enabled = true;
                         Color c = sunBaseColors[i] * brightness;
                         c.a = sunBaseColors[i].a;
                         sunRenderers[i].GetPropertyBlock(sunBlock);
@@ -472,14 +532,15 @@ namespace EOSAT1
                 viewCamera.transform.LookAt(Vector3.zero, -down);
             }
 
-            // Axis check (turn Gizmos on in the Game view): red = body +X (flight), green = body +Y
-            // (wing axis), cyan = body +Z (camera face). When nadir-pointing, cyan must point at the Earth.
+            // Axis check (turn Gizmos on in the Game view), in ICD smo-vr/1 axes: red = body +X (flight), green = body +Y
+            // (wing axis), cyan = body +Z (camera face; -Z in the client's frame). When nadir-pointing, cyan must point at the Earth.
             Debug.DrawRay(Vector3.zero, p.Rot * Vector3.right, Color.red);
             Debug.DrawRay(Vector3.zero, p.Rot * Vector3.forward, Color.green);
             Debug.DrawRay(Vector3.zero, p.Rot * Vector3.up, Color.cyan);
 
             // live check: angle between the camera face and the direction to Earth's centre
             nadirErrorDeg = Vector3.Angle(p.Rot * Vector3.up, -p.PosKm);
+            CheckFrameFlip(latest);
 
             // what is on screen right now (read by the LP tests)
             ShownStatus s;
@@ -492,6 +553,26 @@ namespace EOSAT1
             Shown = s;
 
             if (PoseApplied != null) PoseApplied(latest, p);
+        }
+
+        /// <summary>
+        /// A stream read with the wrong body frame looks fine except that, when the data says NADIR, the camera face
+        /// points at the sky (about 180 deg from the Earth). Flag it after 10 s so it can be fixed on the Data link page
+        /// (body frame nadir / zenith). Only live data is checked; the sample files are known to be +Z nadir.
+        /// </summary>
+        void CheckFrameFlip(StateFrame f)
+        {
+            bool liveData = source is TcpFrameSource || source is WsFrameSource;
+            bool flippedNow = liveData && frozen == null && f.Pointing == "NADIR" && nadirErrorDeg > 150f;
+            double now = Clock.Now();
+            if (!flippedNow) { flippedSince = -1; FrameLooksFlipped = false; return; }
+            if (flippedSince < 0) flippedSince = now;
+            FrameLooksFlipped = now - flippedSince > 10.0;
+            if (FrameLooksFlipped && !flipNoted)
+            {
+                flipNoted = true;
+                LogNote("the camera face points away from the Earth while the data says NADIR: the stream may use the other body frame (Data link page: body frame)");
+            }
         }
 
         void LogHealthTransition()
@@ -725,7 +806,8 @@ namespace EOSAT1
             if (!showInfo) return;
 
             var sb = new StringBuilder();
-            sb.AppendLine("Source: " + source.Description + (source.Connected ? "   [connected]" : "   [NOT connected]"));
+            sb.AppendLine("Source: " + source.Description + (source.Connected ? "   [connected]" : "   [NOT connected]")
+                + (!source.Connected && !string.IsNullOrEmpty(source.LastError) ? "  (" + source.LastError + ")" : ""));
 
             StateFrame L = CurrentFrame;
             if (L != null)

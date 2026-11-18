@@ -8,6 +8,8 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 using UnityEngine;
 
 namespace EOSAT1
@@ -26,6 +28,11 @@ namespace EOSAT1
     ///            period and a dropped connection; recording and replay of the session    (G8, G9)
     ///   Test 18  ICD issue 2: fixed-flap hinge angle = 90 x fraction (section 6b); the channel-2 power block is
     ///            read and changes nothing else (section 5a); DO NOT USE fields are tolerated   (DC14, DC15, DC33)
+    ///   Test 19  client's frames (18 Nov 2026): a +Z zenith stream converts to exactly the smo-vr/1 attitude and
+    ///            rates; a stream of another schema is refused, never drawn turned 180 deg; wing labels follow the
+    ///            axis names shown                                                        (DC2, DC3, DC33)
+    ///   Test 17 runs twice: over TCP, then over WebSocket (the Design Day link, wss://ops.c2o.live/vr), each against
+    ///            a feed served inside the Editor.
     ///
     /// Like the original tests they drive the same code the display uses, and expected values come from
     /// plain maths on the raw CSV cells. Tests 16 and 17 take real time (about a minute together).
@@ -46,7 +53,7 @@ namespace EOSAT1
             var all = new StringBuilder();
             try
             {
-                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable, RunIssue2 };
+                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable, RunIssue2, RunClientFrames };
                 foreach (Action t in quick)
                 {
                     Run(t);
@@ -56,8 +63,11 @@ namespace EOSAT1
                 report = "new-feature tests: time controls running (Test 16)...";
                 yield return RunTimeControls(all);
                 all.AppendLine("------------------------------------------------------------");
-                report = "new-feature tests: live link running (Test 17, about 40 s)...";
-                yield return RunLiveLink(all);
+                report = "new-feature tests: live link over TCP running (Test 17, about 40 s)...";
+                yield return RunLiveLink(all, false);
+                all.AppendLine("------------------------------------------------------------");
+                report = "new-feature tests: live link over WebSocket running (Test 17 WS, about 40 s)...";
+                yield return RunLiveLink(all, true);
                 all.AppendLine("------------------------------------------------------------");
             }
             finally
@@ -65,6 +75,7 @@ namespace EOSAT1
                 extendedRunning = false;
                 report = all.ToString();
                 Debug.Log("EOSAT1 LP REPORT\n" + report);
+                WriteReportFile(report);
             }
         }
 
@@ -87,12 +98,16 @@ namespace EOSAT1
             if (why == null && ba == null) why = "No BodyAxes object in the scene.";
             if (why != null) { report = "LP1  TEST 11 - " + why; return; }
 
+            // checked in the client's axis names (18 Nov 2026), whatever is shown at the moment
+            AxisConvention.Kind shownBefore = AxisConvention.Display;
+            AxisConvention.Use(AxisConvention.Kind.Client);
+            ba.Sync();
             List<StateFrame> frames = LoadFrames(csv5s);
             List<Dictionary<string, string>> raw = ReadRaw(csv5s);
             int n = Math.Min(frames.Count, raw.Count);
             AxisConvention.Arrow[] arrows = AxisConvention.BodyArrows;
             double worstEarth = 0, worstSun = 0, worstAxis = 0;
-            double upVsZenith = -1, xVsVelocity = -1;
+            double zVsZenith = -1, xVsVelocity = -1;
 
             for (int i = 0; i < n; i++)
             {
@@ -116,29 +131,32 @@ namespace EOSAT1
                     worstAxis = Math.Max(worstAxis, AngleDeg(ba.ArrowWorldDirection(k), RefDirUnity(q, icd.x, icd.y, icd.z)));
                 }
 
-                // what the letters mean, checked once in the nadir hold (met 1500 s): for the client's convention
-                // Y must point away from the Earth and X along the direction of travel
-                if (upVsZenith < 0 && f.MetS >= 1500)
+                // what the letters mean, checked once in the nadir hold (met 1500 s): in the client's frame
+                // Z points to the zenith (away from the Earth) and X along the direction of travel
+                if (zVsZenith < 0 && f.MetS >= 1500)
                 {
                     var vel = new Vector3((float)D(r, "orbit_vel_eci_km_s_x"), (float)D(r, "orbit_vel_eci_km_s_z"), (float)D(r, "orbit_vel_eci_km_s_y"));
-                    upVsZenith = AngleDeg(ba.ArrowWorldDirection(1), -toEarth);
+                    zVsZenith = AngleDeg(ba.ArrowWorldDirection(2), -toEarth);
                     xVsVelocity = AngleDeg(ba.ArrowWorldDirection(0), vel);
                 }
             }
+            AxisConvention.Use(shownBefore);
+            ba.Sync();
 
-            bool ok = worstEarth <= DirectionToleranceDeg && worstSun <= DirectionToleranceDeg && worstAxis <= DirectionToleranceDeg;
+            bool zenithOk = zVsZenith >= 0 && zVsZenith <= DirectionToleranceDeg;
+            bool ok = worstEarth <= DirectionToleranceDeg && worstSun <= DirectionToleranceDeg && worstAxis <= DirectionToleranceDeg && zenithOk;
             var sb = new StringBuilder();
             sb.AppendLine("LP1  TEST 11 - reference vectors and spacecraft axes (G5; DC6, DC7), every frame");
             sb.AppendLine(F("  frames checked: {0}", n));
             sb.AppendLine(F("  drawn spacecraft->Earth arrow vs -position from the CSV: worst {0:0.0000} deg", worstEarth));
             sb.AppendLine(F("  drawn spacecraft->Sun arrow vs sun_dir_eci from the CSV:  worst {0:0.0000} deg", worstSun));
             sb.AppendLine(F("  drawn spacecraft axes (X, Y, Z arrows) vs the quaternion from the CSV: worst {0:0.0000} deg", worstAxis));
-            sb.AppendLine(F("  criterion: all within {0} deg on every frame  ->  {1}", DirectionToleranceDeg, Verdict(ok)));
-            sb.AppendLine("  axis names shown: " + AxisConvention.Name);
+            if (zVsZenith >= 0)
+                sb.AppendLine(F("  in the nadir hold (met 1500 s): shown Z is {0:0.00} deg from straight up (zenith, away from Earth); shown X is {1:0.00} deg from the direction of travel (information)", zVsZenith, xVsVelocity));
+            sb.AppendLine(F("  criterion: all within {0} deg on every frame, and shown Z within {0} deg of the zenith in the nadir hold  ->  {1}", DirectionToleranceDeg, Verdict(ok)));
+            sb.AppendLine("  axis names checked: client, 18 Nov 2026 (+Z zenith, Y solar-panel axis, X line of flight)");
             for (int k = 0; k < 3; k++)
                 sb.AppendLine(F("    shown {0} = ICD body ({1:0}, {2:0}, {3:0})  \"{4}\"", arrows[k].Label, arrows[k].IcdBodyDir.x, arrows[k].IcdBodyDir.y, arrows[k].IcdBodyDir.z, arrows[k].Meaning));
-            if (upVsZenith >= 0)
-                sb.AppendLine(F("  in the nadir hold (met 1500 s): shown Y is {0:0.00} deg from straight up (away from Earth), shown X is {1:0.00} deg from the direction of travel", upVsZenith, xVsVelocity));
             report = sb.ToString();
         }
 
@@ -256,6 +274,8 @@ namespace EOSAT1
             if (why == null && (ui == null || !ui.Built)) why = "the VR interface is not built in this run.";
             if (why != null) { report = "LP3  TEST 13 - " + why; return; }
 
+            AxisConvention.Kind shownBefore = AxisConvention.Display;
+            AxisConvention.Use(AxisConvention.Kind.Client);      // the client's names: the nadir spin must read "about Y"
             List<StateFrame> frames = LoadFrames(csv5s);
             List<Dictionary<string, string>> raw = ReadRaw(csv5s);
             int n = Math.Min(frames.Count, raw.Count);
@@ -277,6 +297,8 @@ namespace EOSAT1
             }
             AxisConvention.Arrow[] a = AxisConvention.BodyArrows;
             bool hold = Math.Abs(holdIcd.y + 0.0635f) < 1e-4f && Math.Abs(holdIcd.x) < 1e-4f && Math.Abs(holdIcd.z) < 1e-4f;
+            bool aboutY = a[1].Label == "Y" && Math.Abs(holdShown.y - 0.0635f) < 1e-4f && Math.Abs(holdShown.x) < 1e-4f && Math.Abs(holdShown.z) < 1e-4f;
+            AxisConvention.Use(shownBefore);
             var sb = new StringBuilder();
             sb.AppendLine("LP3  TEST 13 - spin-rate plot equals attitude.rate_body_deg_s (G10)");
             sb.AppendLine(F("  rows plotted and compared with the CSV: {0}; differing: {1}; largest difference {2:0.0000000} deg/s", checkedRows, bad, worst));
@@ -284,7 +306,8 @@ namespace EOSAT1
                 holdIcd.x, holdIcd.y, holdIcd.z, hold ? "ok" : "DIFFERS"));
             sb.AppendLine(F("  the same moment as labelled on the plot ({0}): about {1} {2:+0.0000;-0.0000}, about {3} {4:+0.0000;-0.0000}, about {5} {6:+0.0000;-0.0000}",
                 AxisConvention.Name, a[0].Label, holdShown.x, a[1].Label, holdShown.y, a[2].Label, holdShown.z));
-            sb.AppendLine("  criterion: every row equal, nadir hold 0.0635 deg/s about ICD body Y  ->  " + Verdict(bad == 0 && hold));
+            sb.AppendLine("  client's names: the nadir spin is +0.0635 deg/s about Y (the solar-panel axis), 0 about X and Z  " + (aboutY ? "ok" : "DIFFERS"));
+            sb.AppendLine("  criterion: every row equal, nadir hold 0.0635 deg/s about body Y (ICD and client)  ->  " + Verdict(bad == 0 && hold && aboutY));
             report = sb.ToString();
         }
 
@@ -544,10 +567,10 @@ namespace EOSAT1
 
         // ------------------------------------------------------------------ test 17
 
-        IEnumerator RunLiveLink(StringBuilder outText)
+        IEnumerator RunLiveLink(StringBuilder outText, bool webSocket)
         {
             var sb = new StringBuilder();
-            sb.AppendLine("LP2  TEST 17 - live link, recording and replay (G8, G9; DC10, DC11, DC12, DC31, DC34)");
+            sb.AppendLine("LP2  TEST 17" + (webSocket ? " (WebSocket)" : " (TCP)") + " - live link, recording and replay (G8, G9; DC8, DC10, DC11, DC12, DC31, DC34)");
             PlaybackController pb = FindAnyObjectByType<PlaybackController>();
             SessionRecorder rec = FindAnyObjectByType<SessionRecorder>();
             if (viz == null || pb == null || rec == null || csv1s == null)
@@ -557,9 +580,9 @@ namespace EOSAT1
                 yield break;
             }
 
-            const int port = 8137;
+            int port = webSocket ? 8138 : 8137;
             var rowsSource = new CsvFrameSource(csv1s.text, 1.0, false);
-            var feed = new LoopbackFeed(port, rowsSource.JsonRows, 10.0);
+            var feed = new LoopbackFeed(port, rowsSource.JsonRows, 10.0) { WebSocket = webSocket };
             string startError = feed.Start();
             if (startError != null)
             {
@@ -567,19 +590,21 @@ namespace EOSAT1
                 outText.Append(sb);
                 yield break;
             }
-            sb.AppendLine("  a feed inside the Editor serves the 1 s sample rows on 127.0.0.1:" + port + " at 10 frames/s, in the wire format");
+            string address = webSocket ? "ws://127.0.0.1:" + port + "/vr" : "127.0.0.1:" + port;
+            sb.AppendLine("  a feed inside the Editor serves the 1 s sample rows on " + address + " at 10 frames/s, in the wire format"
+                + (webSocket ? " (one JSON object per WebSocket text message)" : ""));
 
             int ok = 0, total = 0;
             Action<string, bool> check = (name, good) => { total++; if (good) ok++; sb.AppendLine("  " + name + "  " + (good ? "ok" : "FAIL")); };
             bool recordWas = rec.recordLiveSessions;
             rec.recordLiveSessions = true;
             viz.Unfreeze();
-            viz.UseSource(new TcpFrameSource("127.0.0.1", port));
+            viz.UseSource(webSocket ? (IFrameSource)new WsFrameSource("ws://127.0.0.1:" + port + "/vr") : new TcpFrameSource("127.0.0.1", port));
             try
             {
                 // ---- connect
                 float t0 = Time.unscaledTime;
-                while (viz.Source.FramesReceived < 20 && Time.unscaledTime - t0 < 8f) yield return null;
+                while (viz.Source.FramesReceived < 20 && Time.unscaledTime - t0 < 12f) yield return null;
                 check(F("connected and receiving: {0} frames after {1:0.0} s", viz.Source.FramesReceived, Time.unscaledTime - t0), viz.Source.FramesReceived >= 20);
                 yield return new WaitForSecondsRealtime(1.5f);
                 check(F("status line sent back to the server (ICD section 7): {0} received", feed.StatusLines), feed.StatusLines >= 1);
@@ -675,12 +700,14 @@ namespace EOSAT1
     }
 
     /// <summary>
-    /// A very small stand-in for the simulator, used by Test 17 only: a TCP server on 127.0.0.1 that sends a
-    /// hello and then state lines at a fixed rate, counts the status lines sent back, and can misbehave on
-    /// request (extra lines, silence, dropping the client).
+    /// A very small stand-in for the simulator, used by Test 17 only: a server on 127.0.0.1 that sends a hello and then
+    /// state lines at a fixed rate, counts the status lines sent back, and can misbehave on request (extra lines,
+    /// silence, dropping the client). With WebSocket = true it speaks a minimal RFC 6455 WebSocket (text messages,
+    /// one JSON object each, as vr_stub.py and wss://ops.c2o.live/vr do) instead of newline-delimited TCP.
     /// </summary>
     public class LoopbackFeed
     {
+        const string WsGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
         readonly int port;
         readonly IList<string> rows;
         readonly int intervalMs;
@@ -691,6 +718,7 @@ namespace EOSAT1
         int statusLines;
 
         public volatile bool Silent;
+        public bool WebSocket;
         public int StatusLines { get { return statusLines; } }
 
         public LoopbackFeed(int port, IList<string> rows, double framesPerSecond)
@@ -728,7 +756,7 @@ namespace EOSAT1
         void Run()
         {
             int next = 0;
-            var incoming = new StringBuilder();
+            var incoming = new List<byte>();
             var buffer = new byte[4096];
             while (running)
             {
@@ -739,6 +767,8 @@ namespace EOSAT1
                     client = listener.AcceptTcpClient();
                     client.NoDelay = true;
                     NetworkStream s = client.GetStream();
+                    incoming.Clear();
+                    if (WebSocket && !Handshake(s)) continue;
                     Send(s, "{\"type\":\"hello\",\"schema\":\"smo-vr/1\",\"source\":\"eosat1-loopback-test\",\"max_rate_hz\":10}");
                     dropRequested = false;
                     while (running && !dropRequested)
@@ -747,17 +777,10 @@ namespace EOSAT1
                         {
                             int n = s.Read(buffer, 0, buffer.Length);
                             if (n <= 0) break;
-                            incoming.Append(Encoding.UTF8.GetString(buffer, 0, n));
+                            for (int i = 0; i < n; i++) incoming.Add(buffer[i]);
                         }
-                        int nl;
-                        string text = incoming.ToString();
-                        while ((nl = text.IndexOf('\n')) >= 0)
-                        {
-                            if (text.Substring(0, nl).Contains("\"status\"")) Interlocked.Increment(ref statusLines);
-                            text = text.Substring(nl + 1);
-                        }
-                        incoming.Clear();
-                        incoming.Append(text);
+                        foreach (string msg in WebSocket ? ReadWsMessages(incoming, s) : ReadLines(incoming))
+                            if (msg.Contains("\"status\"")) Interlocked.Increment(ref statusLines);
 
                         string extra;
                         while (injected.TryDequeue(out extra)) Send(s, extra);
@@ -780,10 +803,86 @@ namespace EOSAT1
             }
         }
 
-        static void Send(NetworkStream s, string line)
+        static List<string> ReadLines(List<byte> incoming)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
+            var lines = new List<string>();
+            int nl;
+            while ((nl = incoming.IndexOf((byte)'\n')) >= 0)
+            {
+                lines.Add(Encoding.UTF8.GetString(incoming.GetRange(0, nl).ToArray()));
+                incoming.RemoveRange(0, nl + 1);
+            }
+            return lines;
+        }
+
+        /// <summary>Client-to-server frames are masked (RFC 6455 section 5.3). Text messages are returned; ping is answered.</summary>
+        static List<string> ReadWsMessages(List<byte> b, NetworkStream s)
+        {
+            var msgs = new List<string>();
+            while (b.Count >= 2)
+            {
+                int opcode = b[0] & 0x0F;
+                bool masked = (b[1] & 0x80) != 0;
+                long len = b[1] & 0x7F;
+                int pos = 2;
+                if (len == 126) { if (b.Count < 4) break; len = (b[2] << 8) | b[3]; pos = 4; }
+                else if (len == 127) { if (b.Count < 10) break; len = 0; for (int i = 0; i < 8; i++) len = (len << 8) | b[2 + i]; pos = 10; }
+                int maskAt = pos;
+                if (masked) pos += 4;
+                if (b.Count < pos + len) break;
+                var payload = new byte[len];
+                for (int i = 0; i < len; i++) payload[i] = (byte)(b[pos + i] ^ (masked ? b[maskAt + (i % 4)] : 0));
+                b.RemoveRange(0, pos + (int)len);
+                if (opcode == 0x1) msgs.Add(Encoding.UTF8.GetString(payload));
+                else if (opcode == 0x9) WriteFrame(s, 0xA, payload);           // ping -> pong
+                else if (opcode == 0x8) throw new IOException("client closed");
+            }
+            return msgs;
+        }
+
+        static bool Handshake(NetworkStream s)
+        {
+            var head = new StringBuilder();
+            var one = new byte[1];
+            s.ReadTimeout = 3000;
+            while (!head.ToString().EndsWith("\r\n\r\n"))
+            {
+                if (s.Read(one, 0, 1) <= 0 || head.Length > 8192) return false;
+                head.Append((char)one[0]);
+            }
+            s.ReadTimeout = Timeout.Infinite;
+            string key = null;
+            foreach (string line in head.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None))
+                if (line.StartsWith("Sec-WebSocket-Key:", StringComparison.OrdinalIgnoreCase)) key = line.Substring(18).Trim();
+            if (key == null) return false;
+            string accept;
+            using (var sha = System.Security.Cryptography.SHA1.Create())
+                accept = Convert.ToBase64String(sha.ComputeHash(Encoding.ASCII.GetBytes(key + WsGuid)));
+            byte[] reply = Encoding.ASCII.GetBytes("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: "
+                + accept + "\r\n\r\n");
+            s.Write(reply, 0, reply.Length);
+            return true;
+        }
+
+        static void WriteFrame(NetworkStream s, int opcode, byte[] payload)
+        {
+            var f = new List<byte> { (byte)(0x80 | opcode) };          // FIN + opcode; server frames are not masked
+            if (payload.Length < 126) f.Add((byte)payload.Length);
+            else if (payload.Length <= 0xFFFF) { f.Add(126); f.Add((byte)(payload.Length >> 8)); f.Add((byte)payload.Length); }
+            else { f.Add(127); for (int i = 7; i >= 0; i--) f.Add((byte)((long)payload.Length >> (8 * i))); }
+            f.AddRange(payload);
+            byte[] bytes = f.ToArray();
             s.Write(bytes, 0, bytes.Length);
+        }
+
+        void Send(NetworkStream s, string line)
+        {
+            if (WebSocket) WriteFrame(s, 0x1, Encoding.UTF8.GetBytes(line));
+            else
+            {
+                byte[] bytes = Encoding.UTF8.GetBytes(line + "\n");
+                s.Write(bytes, 0, bytes.Length);
+            }
         }
     }
 }

@@ -85,8 +85,20 @@ namespace EOSAT1
     public static class FrameParser
     {
         public const string SchemaPrefix = "smo-vr/1";
+        /// <summary>Start of the error text for a hello whose schema this client does not read (FrameSourceBase keys on it).</summary>
+        public const string SchemaErrorPrefix = "incompatible schema";
 
+        /// <summary>A line from a smo-vr/1 (+Z nadir) source: the sample files, recordings and the default live link.</summary>
         public static ParseKind Parse(string line, out StateFrame frame, out string error)
+        {
+            return Parse(line, BodyFrame.Kind.Nadir, false, out frame, out error);
+        }
+
+        /// <summary>
+        /// A line from a source whose body frame is 'input'. With Zenith, any "smo-vr/..." hello is accepted and every
+        /// state frame is converted to smo-vr/1 body axes here (BodyFrame), so nothing after the parser sees zenith values.
+        /// </summary>
+        public static ParseKind Parse(string line, BodyFrame.Kind input, bool swapSideNames, out StateFrame frame, out string error)
         {
             frame = null;
             error = null;
@@ -117,9 +129,12 @@ namespace EOSAT1
             if (type == "hello")
             {
                 string schema = root["schema"] != null ? root["schema"].ToString() : null;
-                if (schema != null && schema != SchemaPrefix)
+                bool accepted = schema == null || schema == SchemaPrefix
+                    || (input == BodyFrame.Kind.Zenith && schema.StartsWith("smo-vr/", StringComparison.Ordinal));
+                if (!accepted)
                 {
-                    error = "incompatible schema '" + schema + "' (this client supports " + SchemaPrefix + ")";
+                    error = SchemaErrorPrefix + " '" + schema + "' (this client reads " + SchemaPrefix
+                        + " with +Z nadir; for a +Z zenith stream set the body frame to zenith)";
                     return ParseKind.Bad;
                 }
                 return ParseKind.Hello;
@@ -132,6 +147,13 @@ namespace EOSAT1
             {
                 frame = BuildState(root);
                 frame.RawJson = line;
+                if (input == BodyFrame.Kind.Zenith)
+                {
+                    BodyFrame.ConvertZenithFrame(frame, swapSideNames);
+                    // keep the raw text in step, so the raw-data panel and session recordings (which are replayed as
+                    // smo-vr/1) hold exactly what is drawn
+                    frame.RawJson = RewriteAsIcd(root, frame, swapSideNames);
+                }
                 return ParseKind.State;
             }
             catch (Exception e)
@@ -203,6 +225,39 @@ namespace EOSAT1
             ReadPower(r, f);
 
             return f;
+        }
+
+        /// <summary>A zenith frame's JSON with its body-frame fields replaced by the smo-vr/1 values already in 'f'.</summary>
+        static string RewriteAsIcd(JObject root, StateFrame f, bool swapSideNames)
+        {
+            try
+            {
+                var att = root["attitude"] as JObject;
+                if (att != null)
+                {
+                    Quaternion q = f.QBodyToEci;
+                    att["q_body_to_eci"] = new JArray(q.x, q.y, q.z, q.w);
+                    if (f.HasRate) att["rate_body_deg_s"] = new JArray(f.RateBodyDegS.x, f.RateBodyDegS.y, f.RateBodyDegS.z);
+                }
+                if (swapSideNames)
+                {
+                    SwapProps(root["deploy"] as JObject, "wing_py", "wing_my");
+                    var pw = root["power"] as JObject;
+                    if (pw != null) SwapProps(pw["wings"] as JObject, "wing_py", "wing_my");
+                }
+                root["vr_converted_from"] = "zenith body frame";
+                return root.ToString(Formatting.None);
+            }
+            catch { return f.RawJson; }
+        }
+
+        static void SwapProps(JObject o, string a, string b)
+        {
+            if (o == null) return;
+            JToken ta = o[a], tb = o[b];
+            o.Remove(a); o.Remove(b);
+            if (tb != null) o[a] = tb;
+            if (ta != null) o[b] = ta;
         }
 
         /// <summary>

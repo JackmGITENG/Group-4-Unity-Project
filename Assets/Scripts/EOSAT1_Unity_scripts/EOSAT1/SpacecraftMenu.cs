@@ -227,8 +227,8 @@ namespace EOSAT1
 
             // wing status
             StateFrame f = viz.CurrentFrame;
-            wingPyText.text = WingLine("+Y wing", f != null ? f.WingPy : default(DeployInfo), f != null);
-            wingMyText.text = WingLine("-Y wing", f != null ? f.WingMy : default(DeployInfo), f != null);
+            wingPyText.text = WingLine(AxisConvention.WingLabel(true) + " wing", f != null ? f.WingPy : default(DeployInfo), f != null);
+            wingMyText.text = WingLine(AxisConvention.WingLabel(false) + " wing", f != null ? f.WingMy : default(DeployInfo), f != null);
         }
 
         string WingLine(string name, DeployInfo d, bool haveData)

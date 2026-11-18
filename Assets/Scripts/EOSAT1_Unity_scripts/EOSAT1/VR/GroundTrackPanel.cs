@@ -1,0 +1,214 @@
+using System;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Threading;
+using TMPro;
+using UnityEngine;
+using UnityEngine.UI;
+
+namespace EOSAT1
+{
+    /// <summary>
+    /// The client's ground track (G6, DC21). Prof. Newland (18 Nov 2026): it is a web page, https://wall.c2o.live, part of
+    /// the live simulation (not in the offline kit); he can run it at an agreed time.
+    ///
+    /// Unity has no built-in web view and the paid ones break the $50 limit (DC35), so:
+    ///   1. "Open ground track" (Info page, and the button on this panel) opens the page in the PC's own browser.
+    ///      In the headset it is seen through the Quest Link desktop view. Always available.
+    ///   2. Optional (groundTrackSnapshot = true in eosat1_settings.json): a picture of the page, taken every
+    ///      groundTrackSnapshotSeconds by a hidden Microsoft Edge (--headless --screenshot), shown on this panel.
+    ///      View only. It uses its own Edge profile folder, so it never touches the user's browser.
+    /// The URL comes from the settings (groundTrackUrl, or -groundtrack on the command line), so it changes without a rebuild.
+    /// </summary>
+    public class GroundTrackPanel : MonoBehaviour
+    {
+        public const float Width = 720f, Height = 520f;
+        const float PicX = 24f, PicY = 132f, PicW = Width - 48f, PicH = (Width - 48f) * 9f / 16f - 2f;
+        const int ShotW = 1280, ShotH = 720;
+        const int ShotTimeoutMs = 45000;
+
+        Canvas canvas;
+        TextMeshProUGUI title, text;
+        RawImage picture;
+        Image pictureBox;
+        Texture2D pictureTex;
+        VrButton openButton;
+
+        // snapshot worker (background thread) -> main thread
+        Thread worker;
+        volatile bool shotRunning;
+        volatile string shotReadyPath;
+        volatile string shotError;
+        float nextShotAt;
+        string shotWhen = "";
+
+        public Canvas Canvas { get { return canvas; } }
+        /// <summary>Last thing that happened (opened / picture / error), for the Info page and the tests.</summary>
+        public string LastMessage { get; private set; }
+        public bool HasPicture { get { return pictureTex != null; } }
+
+        public static GroundTrackPanel Create(Camera eventCamera)
+        {
+            Canvas c = VrUi.Panel("VR Ground Track", Width, Height, eventCamera);
+            var p = c.gameObject.AddComponent<GroundTrackPanel>();
+            p.canvas = c;
+            p.LastMessage = "";
+            p.title = VrUi.Text(c.transform, 24, 14, Width - 300, 56, "", VrUi.TitleText, TextAlignmentOptions.Left, VrUi.TextColor, true);
+            p.openButton = VrUi.Button(c.transform, Width - 24 - 260, 14, 260, 64, "", () => p.OpenInBrowser(), VrUi.SmallText);
+            p.text = VrUi.Text(c.transform, 24, 78, Width - 48, 54, "", 22f, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
+
+            p.pictureBox = VrUi.Box(c.transform, PicX, PicY, PicW, PicH, new Color(0.01f, 0.015f, 0.025f, 1f));
+            var go = new GameObject("Ground track picture", typeof(RectTransform));
+            go.transform.SetParent(c.transform, false);
+            VrUi.Place((RectTransform)go.transform, PicX, PicY, PicW, PicH);
+            p.picture = go.AddComponent<RawImage>();
+            p.picture.raycastTarget = false;
+            p.picture.enabled = false;
+
+            p.Refresh();
+            Loc.Changed += p.Refresh;
+            return p;
+        }
+
+        static string Url { get { return (AppSettings.Current.groundTrackUrl ?? "").Trim(); } }
+
+        void OnEnable() { if (text != null) { nextShotAt = 0f; Refresh(); } }
+
+        void OnDestroy()
+        {
+            Loc.Changed -= Refresh;
+            if (pictureTex != null) Destroy(pictureTex);
+        }
+
+        void Refresh()
+        {
+            string url = Url;
+            // the picture area only exists when snapshots are on; otherwise the text gets the whole panel
+            bool snap = AppSettings.Current.groundTrackSnapshot;
+            pictureBox.enabled = snap;
+            if (!snap) picture.enabled = false;
+            VrUi.Place(text.rectTransform, 24, 78, Width - 48, snap ? PicY - 82 : Height - 100);
+            text.fontSize = snap ? 22f : VrUi.SmallText;
+            title.text = Loc.T("show_track");
+            openButton.Label = Loc.T("track_open");
+            openButton.SetDisabled(url.Length == 0);
+            if (url.Length == 0) { text.text = Loc.T("track_waiting"); return; }
+            string line2 = !AppSettings.Current.groundTrackSnapshot ? Loc.T("track_live_only")
+                : shotError != null ? Loc.T("track_snap_fail", shotError)
+                : shotWhen.Length > 0 ? Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds)
+                : Loc.T("track_snap_wait");
+            text.text = Loc.T("track_ready") + " " + url + "\n" + line2;
+        }
+
+        /// <summary>Open the ground track in the PC's browser (works with the buttons only: Info page, DC20).</summary>
+        public void OpenInBrowser()
+        {
+            string url = Url;
+            if (!url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) && !url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                LastMessage = Loc.T("track_waiting");
+                return;
+            }
+            Application.OpenURL(url);
+            LastMessage = Loc.T("track_opened");
+            UnityEngine.Debug.Log("EOSAT1 ground track: opened " + url + " in the default browser");
+        }
+
+        void Update()
+        {
+            AppSettings st = AppSettings.Current;
+            if (!st.groundTrackSnapshot || Url.Length == 0) return;
+
+            // a finished picture: load it (Texture2D must be made on the main thread)
+            string ready = shotReadyPath;
+            if (ready != null)
+            {
+                shotReadyPath = null;
+                try
+                {
+                    byte[] png = File.ReadAllBytes(ready);
+                    if (pictureTex == null) pictureTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
+                    if (pictureTex.LoadImage(png))
+                    {
+                        picture.texture = pictureTex;
+                        picture.enabled = true;
+                        shotWhen = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
+                        LastMessage = Loc.T("track_snap_at", shotWhen, st.groundTrackSnapshotSeconds);
+                    }
+                }
+                catch (Exception e) { shotError = e.Message; }
+                Refresh();
+            }
+            else if (shotError != null && !shotRunning && LastMessage != Loc.T("track_snap_fail", shotError))
+            {
+                LastMessage = Loc.T("track_snap_fail", shotError);
+                Refresh();
+            }
+
+            // the next picture, only while the panel is shown
+            if (!shotRunning && Time.unscaledTime >= nextShotAt)
+            {
+                nextShotAt = Time.unscaledTime + Mathf.Max(5, st.groundTrackSnapshotSeconds);
+                string edge = FindEdge();
+                if (edge == null) { shotError = "Microsoft Edge not found"; return; }
+                string folder = Path.Combine(Application.temporaryCachePath, "groundtrack");
+                string url = Url;
+                shotRunning = true;
+                worker = new Thread(() => TakeShot(edge, folder, url)) { IsBackground = true, Name = "EOSAT1-GroundTrackShot" };
+                worker.Start();
+            }
+        }
+
+        /// <summary>Background thread: one headless Edge run that writes a PNG of the page.</summary>
+        void TakeShot(string edge, string folder, string url)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                string png = Path.Combine(folder, "track.png");
+                string profile = Path.Combine(folder, "edge-profile");     // its own profile: never the user's browser
+                if (File.Exists(png)) File.Delete(png);
+                var psi = new ProcessStartInfo
+                {
+                    FileName = edge,
+                    Arguments = "--headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check"
+                        + " --user-data-dir=\"" + profile + "\" --window-size=" + ShotW + "," + ShotH
+                        + " --virtual-time-budget=10000 --screenshot=\"" + png + "\" \"" + url + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                };
+                using (Process pr = Process.Start(psi))
+                {
+                    pr.StandardOutput.ReadToEndAsync();
+                    pr.StandardError.ReadToEndAsync();
+                    if (!pr.WaitForExit(ShotTimeoutMs)) { try { pr.Kill(); } catch { } throw new TimeoutException("the page took too long"); }
+                }
+                if (!File.Exists(png)) throw new IOException("Edge made no picture (is the live sim running?)");
+                shotError = null;
+                shotReadyPath = png;
+            }
+            catch (Exception e) { shotError = e.Message; }
+            finally { shotRunning = false; }
+        }
+
+        static string FindEdge()
+        {
+            string[] roots =
+            {
+                Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
+                Environment.GetEnvironmentVariable("ProgramFiles"),
+                Environment.GetEnvironmentVariable("LOCALAPPDATA")
+            };
+            foreach (string r in roots)
+            {
+                if (string.IsNullOrEmpty(r)) continue;
+                string p = Path.Combine(r, "Microsoft", "Edge", "Application", "msedge.exe");
+                if (File.Exists(p)) return p;
+            }
+            return null;
+        }
+    }
+}

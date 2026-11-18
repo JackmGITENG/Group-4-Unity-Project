@@ -77,6 +77,7 @@ namespace EOSAT1
                     s.WriteTimeout = 1000;
 
                     lock (writeLock) { client = c; stream = s; }
+                    ResetLinkState();
                     connected = true;
                     SetError("");
 

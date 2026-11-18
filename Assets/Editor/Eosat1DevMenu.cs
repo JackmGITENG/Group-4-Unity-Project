@@ -30,10 +30,11 @@ namespace EOSAT1.EditorTools
         }
 
         /// <summary>
-        /// One click to test the ICD issue-2 extras: the next Play reads vr_stub.py on this PC (state 8100, power 8102,
-        /// requests 8104). Start the stub first: double-click tools\vr_kit\start_stub.bat. Saved in eosat1_settings.json.
+        /// One click to test the ICD issue-2 extras: the next Play reads vr_stub.py on this PC over TCP (state 8100, power
+        /// 8102, requests 8104), with power and the request page ("Flight director present") on. Start the stub first:
+        /// double-click tools\vr_kit\start_stub.bat. Saved in eosat1_settings.json.
         /// </summary>
-        [MenuItem("EOSAT1/Dev/Data: live vr_stub on this PC (power + requests ON)")]
+        [MenuItem("EOSAT1/Dev/Data: live vr_stub on this PC over TCP (power + requests ON)")]
         static void UseLocalStub()
         {
             AppSettings s = AppSettings.Current;
@@ -43,9 +44,46 @@ namespace EOSAT1.EditorTools
             s.powerPort = 8102;
             s.requestPort = 8104;
             s.requestHost = "";
-            Debug.Log(s.Save()
-                ? "EOSAT1: next Play reads vr_stub.py on 127.0.0.1 (state 8100, power 8102, requests 8104). Start tools/vr_kit/start_stub.bat first. Saved in " + AppSettings.FilePath
-                : "EOSAT1: could not save " + AppSettings.FilePath);
+            s.powerOn = true;
+            s.requestsAtStart = true;
+            s.bodyFrame = "nadir";
+            Report(s, "vr_stub.py over TCP on 127.0.0.1 (state 8100, power 8102, requests 8104). Start tools/vr_kit/start_stub.bat first.");
+        }
+
+        /// <summary>
+        /// The same stub over WebSocket (ws://127.0.0.1:8101/vr, :8103/vr, :8105/vr/requests): the Design Day code path
+        /// without the internet. Start tools\vr_kit\start_stub.bat first.
+        /// </summary>
+        [MenuItem("EOSAT1/Dev/Data: live vr_stub on this PC over WebSocket (power + requests ON)")]
+        static void UseLocalStubWs()
+        {
+            AppSettings s = AppSettings.Current;
+            s.source = "ws";
+            s.url = "ws://127.0.0.1:8101/vr";
+            s.powerUrl = "ws://127.0.0.1:8103/vr";
+            s.requestUrl = "ws://127.0.0.1:8105/vr/requests";
+            s.powerOn = true;
+            s.requestsAtStart = true;
+            s.bodyFrame = "nadir";
+            Report(s, "vr_stub.py over WebSocket (ws://127.0.0.1:8101/vr, :8103/vr, :8105/vr/requests). Start tools/vr_kit/start_stub.bat first.");
+        }
+
+        /// <summary>
+        /// Design Day (client, 18 Nov 2026): the cloud addresses wss://ops.c2o.live/vr, /vr/power, /vr/requests. Power and
+        /// the request page start OFF (both optional; switch them on in the VR menu when the client is there).
+        /// </summary>
+        [MenuItem("EOSAT1/Dev/Data: cloud wss (ops.c2o.live) - Design Day")]
+        static void UseCloud()
+        {
+            AppSettings s = AppSettings.Current;
+            s.source = "ws";
+            s.url = AppSettings.CloudStateUrl;
+            s.powerUrl = AppSettings.CloudPowerUrl;
+            s.requestUrl = AppSettings.CloudRequestUrl;
+            s.powerOn = false;
+            s.requestsAtStart = false;
+            s.bodyFrame = "nadir";
+            Report(s, "the cloud: " + AppSettings.CloudStateUrl + " (power and requests off until switched on in the menu).");
         }
 
         /// <summary>Back to the CSV file assigned to the Controller in the scene, with the issue-2 links off.</summary>
@@ -54,10 +92,15 @@ namespace EOSAT1.EditorTools
         {
             AppSettings s = AppSettings.Current;
             s.source = "csv";
-            s.powerPort = 0;
-            s.requestPort = 0;
+            s.powerOn = false;
+            s.requestsAtStart = false;
+            Report(s, "the Controller's Csv File; power and request links off.");
+        }
+
+        static void Report(AppSettings s, string what)
+        {
             Debug.Log(s.Save()
-                ? "EOSAT1: next Play replays the Controller's Csv File; power and request links off. Saved in " + AppSettings.FilePath
+                ? "EOSAT1: next Play reads " + what + " Saved in " + AppSettings.FilePath
                 : "EOSAT1: could not save " + AppSettings.FilePath);
         }
 
@@ -134,6 +177,17 @@ namespace EOSAT1.EditorTools
                 Directory.CreateDirectory(dest);
                 foreach (string f in Directory.GetFiles(kit, "*.py"))
                     File.Copy(f, Path.Combine(dest, Path.GetFileName(f)), true);
+            }
+
+            // Design Day settings next to the .exe (client, 18 Nov 2026): the cloud WebSocket link, the client's axis names,
+            // the ground track page; power and requests off until switched on in the menu. An existing file is kept,
+            // so a setting changed on the demo PC survives a rebuild.
+            string settings = Path.Combine(WindowsBuildFolder, "eosat1_settings.json");
+            if (!File.Exists(settings))
+            {
+                var d = new AppSettings { source = "ws", language = AppSettings.Current.language };
+                File.WriteAllText(settings, JsonUtility.ToJson(d, true));
+                Debug.Log("EOSAT1 build: wrote the Design Day settings (cloud wss) to " + Path.GetFullPath(settings));
             }
 
             Debug.Log("EOSAT1 build OK: " + Path.GetFullPath(WindowsExe)
