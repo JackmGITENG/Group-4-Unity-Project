@@ -155,6 +155,15 @@ namespace EOSAT1
             return b;
         }
 
+        /// <summary>"Network: Wi-Fi 192.168.1.20   cloud ops.c2o.live: reachable" (task C: Air Link / hotspot checks).</summary>
+        static string NetworkLine()
+        {
+            string a = NetworkStatus.Adapter;
+            int c = NetworkStatus.CloudReachable;
+            return Loc.T("net_line", a.Length > 0 ? a : Loc.T("net_none"),
+                Loc.T(c < 0 ? "net_checking" : c > 0 ? "net_ok" : "net_down"));
+        }
+
         /// <summary>Long, changing texts (lists, link messages, French): shrink to fit the box instead of running off it.</summary>
         static void AutoSize(TextMeshProUGUI t, float min, float max)
         {
@@ -405,6 +414,7 @@ namespace EOSAT1
                     sb.AppendLine(Loc.T("dl_now", src.Description) + "  -  " + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected"));
                 sb.AppendLine(Loc.T("axes_named", AxisConvention.Name));
                 if (ui.viz.FrameLooksFlipped) sb.AppendLine(Loc.T("frame_flipped"));
+                sb.AppendLine(NetworkLine());
                 if (AppInfo.LogFolderIsFallback) sb.AppendLine(Loc.T("logs_fallback", AppInfo.LogFolder));
                 if (ui.GroundTrack != null && ui.GroundTrack.LastMessage.Length > 0) sb.AppendLine(ui.GroundTrack.LastMessage);
                 XrSession xr = XrSession.Instance;
@@ -544,7 +554,7 @@ namespace EOSAT1
                 IFrameSource src = viz.Source;
                 string now = src != null ? Loc.T("dl_now", src.Description) + "\n" + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected") : "";
                 if (src != null && !src.Connected && !string.IsNullOrEmpty(src.LastError)) now += " (" + src.LastError + ")";
-                msg.text = now + (linkMessage.Length > 0 ? "\n" + linkMessage : "");
+                msg.text = now + (linkMessage.Length > 0 ? "\n" + linkMessage : "") + "\n" + NetworkLine();
             });
         }
 
