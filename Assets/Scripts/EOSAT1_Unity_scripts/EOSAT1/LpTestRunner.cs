@@ -818,6 +818,8 @@ namespace EOSAT1
             sb.AppendLine("LP4  TEST 6 - four views keep the spacecraft in view (DC1, DC16)");
             sb.AppendLine("  a view passes a checkpoint if the spacecraft is inside the picture (10-90 % of width and height),");
             sb.AppendLine("  big enough to see, and not hidden behind the Earth. Checkpoints are while it tumbles.");
+            if (XrSession.HeadsetLike)
+                sb.AppendLine("  (headset view: the rig is placed at once for each check, without the comfort blink, as in Test 14)");
 
             for (int v = 0; v < CameraRig.ViewNames.Length; v++)
             {
@@ -830,6 +832,7 @@ namespace EOSAT1
                     cameraRig.SetView(v);
                     if (v == 3) cameraRig.ResetFreeOrbit();
                     viz.ApplyFrame(f, p);
+                    if (XrSession.HeadsetLike) cameraRig.ForceHeadsetSnap();   // headset: place the rig now, not after the blink (as Test 14)
                     cameraRig.Apply(p);
                     Physics.SyncTransforms();
 
@@ -859,6 +862,7 @@ namespace EOSAT1
             ScenePose np = FrameBuffer.ToPose(nf);
             cameraRig.SetView(0);
             viz.ApplyFrame(nf, np);
+            if (XrSession.HeadsetLike) cameraRig.ForceHeadsetSnap();
             cameraRig.Apply(np);
             Physics.SyncTransforms();
             RaycastHit eh;

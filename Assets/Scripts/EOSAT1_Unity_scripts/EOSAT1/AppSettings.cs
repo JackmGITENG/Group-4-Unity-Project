@@ -115,6 +115,8 @@ namespace EOSAT1
                 s = new AppSettings();
             }
 
+            s.fromFile = JsonUtility.FromJson<AppSettings>(JsonUtility.ToJson(s));   // the file's own values, before the command line
+
             string v = AppInfo.CommandLineValue("-source");
             if (v != null) s.source = v.ToLowerInvariant();
             v = AppInfo.CommandLineValue("-host");
@@ -157,15 +159,46 @@ namespace EOSAT1
             if (string.IsNullOrEmpty(s.requestUrl)) s.requestUrl = CloudRequestUrl;
             if (s.groundTrackSnapshotSeconds < 5) s.groundTrackSnapshotSeconds = 5;
             if (s.language != "fr") s.language = "en";
+            s.NoteCommandLineOverrides();
             return s;
         }
 
-        /// <summary>Write the current values to the file. Returns false (and says why in the log) if it could not.</summary>
+        [NonSerialized] AppSettings fromFile;
+        [NonSerialized] System.Collections.Generic.Dictionary<string, object> commandLineValues;
+
+        /// <summary>Fields the command line set for this run only (-source csv, -quality low ...): Save keeps the file's value for them.</summary>
+        void NoteCommandLineOverrides()
+        {
+            commandLineValues = new System.Collections.Generic.Dictionary<string, object>();
+            if (fromFile == null) return;
+            foreach (System.Reflection.FieldInfo fi in typeof(AppSettings).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+            {
+                object now = fi.GetValue(this), before = fi.GetValue(fromFile);
+                if (!Equals(now, before)) commandLineValues[fi.Name] = now;
+            }
+        }
+
+        /// <summary>
+        /// Write the current values to the file. Returns false (and says why in the log) if it could not.
+        /// A value that came from the command line for this run is not written (the file keeps its own), unless it was
+        /// changed again in the app afterwards: a test launch with -source csv must not change the Design Day settings.
+        /// </summary>
         public bool Save()
         {
             try
             {
-                File.WriteAllText(FilePath, JsonUtility.ToJson(this, true));
+                AppSettings toWrite = this;
+                if (commandLineValues != null && commandLineValues.Count > 0 && fromFile != null)
+                {
+                    toWrite = JsonUtility.FromJson<AppSettings>(JsonUtility.ToJson(this));
+                    foreach (System.Reflection.FieldInfo fi in typeof(AppSettings).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance))
+                    {
+                        object cli;
+                        if (commandLineValues.TryGetValue(fi.Name, out cli) && Equals(fi.GetValue(this), cli))
+                            fi.SetValue(toWrite, fi.GetValue(fromFile));
+                    }
+                }
+                File.WriteAllText(FilePath, JsonUtility.ToJson(toWrite, true));
                 return true;
             }
             catch (Exception e)
