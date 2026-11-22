@@ -140,7 +140,7 @@ namespace EOSAT1
             {
                 Decide(Mode.Desktop, failure != null
                     ? "XR could not start (" + failure + ")"
-                    : "no headset found (is Quest Link running and the headset connected?)");
+                    : "no headset found (is the PC link running - Quest Link / Air Link, Steam Link or SteamVR - and the headset connected?)");
                 yield break;
             }
 
@@ -160,7 +160,14 @@ namespace EOSAT1
             SubsystemManager.GetSubsystems(inputs);
             foreach (XRInputSubsystem s in inputs) s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
 
-            Decide(Mode.Headset, "headset running (OpenXR)");
+            // which runtime and which headset: written to the log and shown on the Info page (test sheet evidence)
+            string runtime = "";
+            try { runtime = UnityEngine.XR.OpenXR.OpenXRRuntime.name + " " + UnityEngine.XR.OpenXR.OpenXRRuntime.version; } catch (Exception) { }
+            string hmd = "";
+            var hmds = new List<UnityEngine.XR.InputDevice>();
+            InputDevices.GetDevicesWithCharacteristics(InputDeviceCharacteristics.HeadMounted, hmds);
+            if (hmds.Count > 0) hmd = hmds[0].name;
+            Decide(Mode.Headset, "headset running (OpenXR" + (runtime.Length > 0 ? ", runtime " + runtime : "") + (hmd.Length > 0 ? ", " + hmd : "") + ")");
         }
 
         static bool HasArg(string name)

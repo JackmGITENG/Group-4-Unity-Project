@@ -6,6 +6,7 @@ using UnityEditor.XR.OpenXR.Features;
 using UnityEngine;
 using UnityEngine.XR.Management;
 using UnityEngine.XR.OpenXR;
+using UnityEngine.XR.OpenXR.Features;
 using UnityEngine.XR.OpenXR.Features.Interactions;
 
 namespace EOSAT1.EditorTools
@@ -15,7 +16,8 @@ namespace EOSAT1.EditorTools
     /// (menu: EOSAT1 > Project > Configure XR). Safe to run again.
     ///
     ///   - XR Plug-in Management: OpenXR loader for the Windows (Standalone) target
-    ///   - OpenXR: Oculus Touch controller profile, single-pass instanced rendering
+    ///   - OpenXR: controller profiles for every PC headset (Quest, Index, Vive, WMR, Khronos Simple, hand tracking),
+    ///     single-pass instanced rendering
     ///   - "Initialize XR on Startup" OFF: XrSession starts XR itself, so the app also runs as the desktop
     ///     view when no headset is connected (DC19) without errors.
     /// </summary>
@@ -78,13 +80,28 @@ namespace EOSAT1.EditorTools
             }
             else
             {
-                OculusTouchControllerProfile touch = openxr.GetFeature<OculusTouchControllerProfile>();
-                if (touch == null) Debug.LogError("EOSAT1 XR setup: Oculus Touch Controller Profile not found.");
-                else if (!touch.enabled)
+                // every PC headset's controllers (Design Day: any OpenXR headset, not only Quest). The input code binds
+                // generic usages, so each of these works without code changes; a profile whose extension the runtime
+                // lacks is simply not used. No Meta-only extension is required.
+                OpenXRFeature[] profiles =
                 {
-                    touch.enabled = true;
-                    EditorUtility.SetDirty(touch);
-                    done.Add("OpenXR: Oculus Touch Controller Profile enabled");
+                    openxr.GetFeature<OculusTouchControllerProfile>(),         // Quest 2 / Rift S (Quest Link, Air Link, Steam Link)
+                    openxr.GetFeature<MetaQuestTouchPlusControllerProfile>(),  // Quest 3 / 3S
+                    openxr.GetFeature<MetaQuestTouchProControllerProfile>(),   // Quest Pro
+                    openxr.GetFeature<ValveIndexControllerProfile>(),
+                    openxr.GetFeature<HTCViveControllerProfile>(),
+                    openxr.GetFeature<MicrosoftMotionControllerProfile>(),     // Windows Mixed Reality
+                    openxr.GetFeature<HPReverbG2ControllerProfile>(),
+                    openxr.GetFeature<KHRSimpleControllerProfile>(),           // any runtime: the minimum profile
+                    openxr.GetFeature<HandInteractionProfile>(),               // hand tracking (pinch = click)
+                };
+                foreach (OpenXRFeature f in profiles)
+                {
+                    if (f == null) { Debug.LogWarning("EOSAT1 XR setup: an interaction profile is missing from this OpenXR version."); continue; }
+                    if (f.enabled) continue;
+                    f.enabled = true;
+                    EditorUtility.SetDirty(f);
+                    done.Add("OpenXR: " + f.GetType().Name + " enabled");
                 }
                 if (openxr.renderMode != OpenXRSettings.RenderMode.SinglePassInstanced)
                 {
