@@ -58,9 +58,35 @@ namespace EOSAT1
                 StartRun(seconds);
         }
 
+        /// <summary>The recorder in the scene (the quality manager pauses its auto-drop while a run is going).</summary>
+        public static PerfRecorder Active { get; private set; }
+        void OnEnable() { Active = this; }
+        void OnDisable() { if (Active == this) Active = null; }
+
+        float unfocusedSeconds;
+        string powerAtStart = "";
+
+        /// <summary>"on AC power (charging)", "on battery (54 %)" ... from Unity's SystemInfo.</summary>
+        public static string PowerText()
+        {
+            BatteryStatus b = SystemInfo.batteryStatus;
+            float level = SystemInfo.batteryLevel;
+            string pct = level >= 0f ? " (" + (level * 100f).ToString("0", CultureInfo.InvariantCulture) + " %)" : "";
+            switch (b)
+            {
+                case BatteryStatus.Discharging: return "ON BATTERY" + pct;
+                case BatteryStatus.Charging: return "on AC power, charging" + pct;
+                case BatteryStatus.Full: return "on AC power, battery full";
+                case BatteryStatus.NotCharging: return "on AC power, not charging" + pct;
+                default: return "power source unknown (desktop PC?)";
+            }
+        }
+
         public void StartRun(float seconds)
         {
             if (Running) return;
+            unfocusedSeconds = 0f;
+            powerAtStart = PowerText();
             Duration = Mathf.Max(1f, seconds);
             int capacity = Mathf.CeilToInt(Duration * 400f);   // room for 400 fps; beyond that only the totals are kept
             if (samples == null || samples.Length < capacity) samples = new float[capacity];
@@ -129,6 +155,7 @@ namespace EOSAT1
             if (!Running) return;
             float dt = Time.unscaledDeltaTime;
             Elapsed += dt;
+            if (!Application.isFocused) unfocusedSeconds += dt;
             if (count < samples.Length) samples[count++] = dt; else overflow++;
             if (dt > worst) worst = dt;
             if (!shotTaken && Elapsed > Mathf.Min(8f, Duration * 0.5f))
@@ -181,6 +208,11 @@ namespace EOSAT1
                 + "   " + (Application.isEditor ? "Unity Editor" : "standalone build") + "   screen " + Screen.width + " x " + Screen.height
                 + (usedRenderScale != 1f ? "   drawn at x" + usedRenderScale.ToString("0.##", inv) + " = " + Mathf.RoundToInt(Screen.width * usedRenderScale) + " x " + Mathf.RoundToInt(Screen.height * usedRenderScale) : ""));
             sb.AppendLine("  graphics: " + SystemInfo.graphicsDeviceName + "   cpu: " + SystemInfo.processorType);
+            QualityManager qm = QualityManager.Instance;
+            sb.AppendLine("  quality preset: " + (qm != null ? QualityManager.Name(qm.Current) + (qm.Auto ? " (auto-drop paused during the run)" : "") : "as built")
+                + "   power: " + powerAtStart + (PowerText() != powerAtStart ? " -> " + PowerText() : ""));
+            sb.AppendLine("  app window not focused for " + unfocusedSeconds.ToString("0", inv) + " s of the run"
+                + (unfocusedSeconds > 1f ? "  (Windows / the GPU driver may cap a background window, often near 60 fps)" : ""));
             float hz;
             if (TryGetRefreshRate(out hz)) sb.AppendLine("  headset refresh rate: " + hz.ToString("0.#", inv) + " Hz");
             sb.AppendLine("  duration " + Elapsed.ToString("0.0", inv) + " s, " + frames + " frames");

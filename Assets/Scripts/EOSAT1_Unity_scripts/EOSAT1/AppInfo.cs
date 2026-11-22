@@ -20,6 +20,10 @@ namespace EOSAT1
 
         static string logFolder;
 
+        /// <summary>True when vr_logs could not be made next to the app and the per-user folder is used instead.</summary>
+        public static bool LogFolderIsFallback { get; private set; }
+        public static string LogFolderFallbackReason { get; private set; }
+
         /// <summary>
         /// Folder for the files the app writes for people to read (performance reports, recorded sessions):
         /// "vr_logs" next to the project (in the Editor) or next to the .exe (in a build). Falls back to
@@ -39,9 +43,15 @@ namespace EOSAT1
                     File.Delete(probe);
                     logFolder = dir;
                 }
-                catch (Exception)
+                catch (Exception e)
                 {
-                    logFolder = Application.persistentDataPath;
+                    // e.g. the build was copied to a folder this user cannot write (Program Files, a read-only USB
+                    // stick, a locked lab PC): use the per-user folder and SAY so (Info page, desktop overlay, log)
+                    logFolder = Path.Combine(Application.persistentDataPath, "vr_logs");
+                    try { Directory.CreateDirectory(logFolder); } catch (Exception) { logFolder = Application.persistentDataPath; }
+                    LogFolderIsFallback = true;
+                    LogFolderFallbackReason = e.Message;
+                    Debug.LogWarning("EOSAT1: the build folder is not writable (" + e.Message + "); logs and reports go to " + logFolder);
                 }
                 return logFolder;
             }

@@ -15,6 +15,7 @@ namespace EOSAT1
     ///   -powerurl wss://ops.c2o.live/vr/power    -requesturl wss://ops.c2o.live/vr/requests
     ///   -powerport 8102    -requestport 8104    -requesthost 192.168.1.20    (TCP fallback; giving one also turns it on)
     ///   -groundtrack https://wall.c2o.live    -team Artemis3-GP4    -axes client|icd    -bodyframe nadir|zenith
+    ///   -quality high|medium|low    -noautoquality
     ///
     /// Design Day (client, 18 Nov 2026): the cloud WebSocket addresses, source "ws". TCP stays as the fallback (the
     /// client's laptop on the cyber-range network). Channels 2 (power) and 3 (requests) are optional: power is on only
@@ -67,6 +68,10 @@ namespace EOSAT1
         public string bodyFrame = "nadir";
         [Tooltip("Zenith streams only: true if the stream names the wings by the spacecraft's own sides (to be confirmed with the client).")]
         public bool zenithSwapsSideNames = false;
+        [Tooltip("Graphics preset: \"high\", \"medium\" or \"low\" (weaker laptops). Also on the VR menu, Info page.")]
+        public string quality = "high";
+        [Tooltip("Step the preset down by itself (High -> Medium -> Low) when frames stay over the 72 fps budget for 15 s.")]
+        public bool autoQuality = true;
 
         public bool HasSource { get { return source == "tcp" || source == "csv" || source == "ws"; } }
         public bool UseTcp { get { return source == "tcp"; } }
@@ -137,6 +142,10 @@ namespace EOSAT1
             if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) { s.requestPort = p; s.requestsAtStart = p > 0; }
             v = AppInfo.CommandLineValue("-requesthost");
             if (v != null) s.requestHost = v;
+            v = AppInfo.CommandLineValue("-quality");
+            if (v != null) s.quality = v.ToLowerInvariant();
+            if (AppInfo.HasCommandLineSwitch("-noautoquality")) s.autoQuality = false;
+            if (s.quality != "medium" && s.quality != "low") s.quality = "high";
 
             if (s.axes != "client" && s.axes != "icd") s.axes = "client";
             s.bodyFrame = BodyFrame.ToSetting(BodyFrame.FromSetting(s.bodyFrame));

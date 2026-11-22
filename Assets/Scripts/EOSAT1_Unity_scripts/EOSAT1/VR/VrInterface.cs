@@ -135,6 +135,7 @@ namespace EOSAT1
 
             Input = new VrInput();
             Input.SetUpEventSystem(headset ? xr.Rig : null);
+            if (QualityManager.Instance == null) gameObject.AddComponent<QualityManager>();   // preset from the settings file
 
             anchor = new GameObject("VR Panels").transform;
             anchor.SetParent(headset ? xr.Rig : cam.transform, false);
@@ -202,6 +203,14 @@ namespace EOSAT1
             // desktop only: a visible way to the same menu as the Tab key
             if (!Built || headset || viz == null || viz.hideInterfaceFor2D || XrSession.DesktopOverlayHidden || Menu == null) return;
             int fs = VizController.OverlayFontSize;
+            if (AppInfo.LogFolderIsFallback)
+            {
+                // the build folder cannot be written: tell the operator where the reports went
+                var warn = new GUIStyle(GUI.skin.box) { fontSize = Mathf.Max(11, fs - 3), wordWrap = true, alignment = TextAnchor.MiddleLeft };
+                warn.normal.textColor = new Color(1f, 0.82f, 0.6f, 1f);
+                float ww = Mathf.Min(560f, Screen.width * 0.45f);
+                GUI.Box(new Rect(Screen.width - ww - 10f, Screen.height - 64f, ww, 54f), Loc.T("logs_fallback", AppInfo.LogFolder), warn);
+            }
             var style = new GUIStyle(GUI.skin.button) { fontSize = fs };
             float w = Mathf.Max(150f, fs * 10f), h = fs * 2f;
             if (GUI.Button(new Rect(10f, Screen.height - 10f - h - (h + 4f) * 0f - DesktopMenuButtonLift, w, h),

@@ -356,13 +356,18 @@ namespace EOSAT1
 
             // axis names: the client's frame (18 Nov 2026) by default; the ICD's names one press away (saved for next time)
             y += VrUi.ButtonHeight + VrUi.Gap;
-            VrButton axes = Btn(p, 0, y, 2f * w3 + VrUi.Gap, VrUi.ButtonHeight, null, () =>
+            VrButton axes = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () =>
             {
                 bool icd = AxisConvention.Display != AxisConvention.Kind.Icd;
                 AxisConvention.Use(icd ? AxisConvention.Kind.Icd : AxisConvention.Kind.Client);
                 AppSettings.Current.axes = icd ? "icd" : "client";
                 AppSettings.Current.Save();
-            });
+            }, VrUi.SmallText);
+            // graphics preset for weaker laptops (task D): High -> Medium -> Low -> High, saved
+            VrButton quality = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, null, () =>
+            {
+                if (QualityManager.Instance != null) QualityManager.Instance.Cycle();
+            }, VrUi.SmallText);
             VrButton requests = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
 
             // the optional channels (client, 18 Nov 2026) and the client's ground track
@@ -384,6 +389,10 @@ namespace EOSAT1
                 perf.Label = pr != null && pr.Running ? Loc.T("perf_running", pr.Elapsed, pr.Duration) : Loc.T("perf_start");
                 perf.SetActive(pr != null && pr.Running);
                 axes.Label = Loc.T("axes_btn", Loc.T(AxisConvention.Display == AxisConvention.Kind.Icd ? "axes_icd" : "axes_client"));
+                QualityManager qm = QualityManager.Instance;
+                quality.Label = qm == null ? Loc.T("quality_btn", "-")
+                    : Loc.T("quality_btn", Loc.T("quality_" + QualityManager.Name(qm.Current))) + (qm.Auto ? " " + Loc.T("quality_auto") : "");
+                quality.SetActive(qm != null && qm.Current != QualityManager.Preset.High);
                 requests.SetDisabled(ui.viz.Requests == null);
                 fd.Label = Loc.T("fd_present") + ":  " + Loc.T(ui.viz.RequestsOn ? "on" : "off");
                 fd.SetActive(ui.viz.RequestsOn);
@@ -396,6 +405,7 @@ namespace EOSAT1
                     sb.AppendLine(Loc.T("dl_now", src.Description) + "  -  " + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected"));
                 sb.AppendLine(Loc.T("axes_named", AxisConvention.Name));
                 if (ui.viz.FrameLooksFlipped) sb.AppendLine(Loc.T("frame_flipped"));
+                if (AppInfo.LogFolderIsFallback) sb.AppendLine(Loc.T("logs_fallback", AppInfo.LogFolder));
                 if (ui.GroundTrack != null && ui.GroundTrack.LastMessage.Length > 0) sb.AppendLine(ui.GroundTrack.LastMessage);
                 XrSession xr = XrSession.Instance;
                 if (xr != null) sb.AppendLine(xr.CurrentMode + ": " + xr.ModeNote);
