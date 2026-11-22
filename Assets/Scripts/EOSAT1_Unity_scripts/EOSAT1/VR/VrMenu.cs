@@ -107,7 +107,7 @@ namespace EOSAT1
 
             // tabs across the top, close on the right
             string[] tabKeys = { "tab_views", "tab_time", "tab_show", "tab_info" };
-            float tabW = 196f;
+            float tabW = 190f;             // four tabs end before the Close button (no overlap)
             for (int i = 0; i < 4; i++)
             {
                 Page target = (Page)i;

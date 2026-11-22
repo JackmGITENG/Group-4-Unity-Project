@@ -195,7 +195,7 @@ namespace EOSAT1
                 Shot(ui.Plot.Canvas, Path.Combine(dir, "spin_rate_" + lang + ".png"), log);
                 Shot(ui.OrbitMap.Canvas, Path.Combine(dir, "orbit2d_" + lang + ".png"), log);
                 Shot(ui.GroundTrack.Canvas, Path.Combine(dir, "ground_track_" + lang + ".png"), log);
-                if (ui.PanelMenuButton != null) Shot(ui.PanelMenuButton.transform.root.GetComponent<Canvas>(), Path.Combine(dir, "menu_button_" + lang + ".png"), log);
+                if (ui.PanelMenuButton != null) Shot(ui.PanelMenuButton.GetComponentInParent<Canvas>(), Path.Combine(dir, "menu_button_" + lang + ".png"), log);
 
                 foreach (string page in new[] { "Views", "Time", "Show", "Info", "Help", "DataLink", "Requests" })
                 {

@@ -92,12 +92,12 @@ namespace EOSAT1
             satLabel = VrUi.Text(marker, 16f, -46f, 160f, 34f, "EOSAT-1", VrUi.SmallText, TextAlignmentOptions.Left, VrUi.TextColor, true);
             marker.gameObject.SetActive(false);
 
-            status = VrUi.Text(t, 24, MapY + MapH + 10, Width - 48, Height - MapY - MapH - 20, "", 28f, TextAlignmentOptions.TopLeft, VrUi.TextColor);
+            status = VrUi.Text(t, 24, MapY + MapH + 8, Width - 48, Height - MapY - MapH - 14, "", 28f, TextAlignmentOptions.TopLeft, VrUi.TextColor);
             status.richText = true;
             status.enableAutoSizing = true;
             status.fontSizeMin = 22f;
             status.fontSizeMax = 30f;
-            status.lineSpacing = 8f;
+            status.lineSpacing = 2f;
 
             Relabel();
             Loc.Changed += Relabel;
@@ -142,7 +142,7 @@ namespace EOSAT1
             string good = "#" + ColorUtility.ToHtmlStringRGB(VrUi.GoodTextColor);
             string light = f.InEclipse ? "<color=" + warn + ">" + Loc.T("st_eclipse") + "</color>" : Loc.T("st_in_sun");
             string line1 = Loc.T("orbit2d_met", f.MetS.ToString("0", inv)) + "     AOCS " + (string.IsNullOrEmpty(f.AocsMode) ? "-" : f.AocsMode) + "     " + light;
-            string line2 = Loc.T("st_wing", AxisConvention.WingLabel(true)) + ": " + Deploy(f.WingPy) + "     "
+            string line2 = Loc.T("st_wing", AxisConvention.WingLabel(true)) + ": " + Deploy(f.WingPy) + "\n"
                 + Loc.T("st_wing", AxisConvention.WingLabel(false)) + ": " + Deploy(f.WingMy);
             string ant = f.Antenna.State == DeployState.Jammed ? "<color=" + warn + ">" + Loc.T("st_ant_jam") + "</color>"
                 : f.Antenna.State == DeployState.Deployed ? "<color=" + good + ">" + Loc.T("st_ant_out") + "</color>"
