@@ -209,6 +209,7 @@ namespace EOSAT1
         DateTime shownSim;
         HealthLevel shownLevel = (HealthLevel)(-1);
         bool shownJam;
+        string shownUnusual = "";
         float nextWarnRefresh;
 
         void OnPose(StateFrame f, ScenePose p)
@@ -312,9 +313,12 @@ namespace EOSAT1
             HealthLevel level = viz.Health.Level;
             bool jam = viz.Shown.Antenna == "Jammed";
             bool stale = level == HealthLevel.Stale;
-            if (level == shownLevel && jam == shownJam && !(stale && Time.unscaledTime >= nextWarnRefresh)) return;
+            string unusual = "";
+            foreach (Plausibility.Issue i in viz.Unusual) unusual += (unusual.Length > 0 ? "; " : "") + i.Text;
+            if (level == shownLevel && jam == shownJam && unusual == shownUnusual && !(stale && Time.unscaledTime >= nextWarnRefresh)) return;
             shownLevel = level;
             shownJam = jam;
+            shownUnusual = unusual;
             nextWarnRefresh = Time.unscaledTime + 1f;
 
             string w = "";
@@ -326,6 +330,7 @@ namespace EOSAT1
                 case HealthLevel.WaitingForData: w = Loc.T("warn_waiting"); break;
             }
             if (jam) w += (w.Length > 0 ? "\n" : "") + Loc.T("warn_jam");
+            if (unusual.Length > 0) w += (w.Length > 0 ? "\n" : "") + Loc.T("warn_unusual", unusual);
 
             bool show = w.Length > 0;
             warnBox.gameObject.SetActive(show);

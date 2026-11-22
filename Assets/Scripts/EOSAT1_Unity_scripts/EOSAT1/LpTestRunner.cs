@@ -778,7 +778,7 @@ namespace EOSAT1
             // JAMMED: the sample file never jams, so edit one frame in memory (antenna JAMMED instead of DEPLOYED)
             StateFrame jf = ByMet(frames, 650);
             DeployInfo savedAntenna = jf.Antenna;
-            DeployInfo jam;
+            DeployInfo jam = new DeployInfo();
             jam.State = DeployState.Jammed;
             jam.Fraction = 0f;
             jf.Antenna = jam;
@@ -1180,9 +1180,10 @@ namespace EOSAT1
                 if (GUILayout.Button("Test 6   LP4: four views", btn)) Run(RunFourViews);
                 if (GUILayout.Button("Test 10   LP1: Earth map orientation", btn)) Run(RunEarthMap);
                 if (GUILayout.Button("Test 7 helper: text contrast", btn)) Run(RunContrast);
-                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-19 (about 2 minutes)", btn)) RunExtended();
+                if (GUILayout.Button(extendedRunning ? "new-feature tests running..." : "RUN new-feature tests 11-20 (about 2 minutes)", btn)) RunExtended();
                 if (GUILayout.Button("Test 18   ICD issue 2: fixed flaps, power block", btn)) Run(RunIssue2);
                 if (GUILayout.Button("Test 19   client's frames: zenith stream, schema guard, wing labels", btn)) Run(RunClientFrames);
+                if (GUILayout.Button("Test 20   unrealistic values flagged (altitude, speed, jumps, power, eclipse...)", btn)) Run(RunPlausibility);
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Show 300 s", btn)) ShowMoment(300);
                 if (GUILayout.Button("Show 2500 s", btn)) ShowMoment(2500);

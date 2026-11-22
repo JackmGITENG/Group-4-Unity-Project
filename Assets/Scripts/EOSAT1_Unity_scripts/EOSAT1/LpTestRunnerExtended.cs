@@ -53,7 +53,7 @@ namespace EOSAT1
             var all = new StringBuilder();
             try
             {
-                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable, RunIssue2, RunClientFrames };
+                Action[] quick = { RunVectorsAndAxes, RunStatusFields, RunRatePlot, RunVrViews, RunTextTable, RunIssue2, RunClientFrames, RunPlausibility };
                 foreach (Action t in quick)
                 {
                     Run(t);

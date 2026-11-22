@@ -454,8 +454,30 @@ namespace EOSAT1
         /// Puts one frame on screen. Public so the LP tests can drive exactly the same code path
         /// the live display uses.
         /// </summary>
+        /// <summary>Physically unrealistic values in the frame on screen (empty = none). See Plausibility.</summary>
+        public List<Plausibility.Issue> Unusual { get; private set; } = new List<Plausibility.Issue>();
+        StateFrame plausibilityPrev;
+        long plausibilitySeq = long.MinValue;
+        readonly Dictionary<string, float> unusualLoggedAt = new Dictionary<string, float>();
+
+        void CheckPlausibility(StateFrame f)
+        {
+            if (f.Seq == plausibilitySeq && plausibilityPrev != null && f.SimTimeUtc == plausibilityPrev.SimTimeUtc) return;
+            Unusual = Plausibility.Check(f, plausibilityPrev);
+            plausibilityPrev = f;
+            plausibilitySeq = f.Seq;
+            foreach (Plausibility.Issue i in Unusual)
+            {
+                float at;
+                if (unusualLoggedAt.TryGetValue(i.Kind, out at) && Time.unscaledTime - at < 60f) continue;   // once a minute per kind
+                unusualLoggedAt[i.Kind] = Time.unscaledTime;
+                LogNote("unusual data (seq " + f.Seq + "): " + i);
+            }
+        }
+
         public void ApplyFrame(StateFrame latest, ScenePose p)
         {
+            CheckPlausibility(latest);
             // spacecraft at the origin, rotated as the simulator says
             spacecraft.position = Vector3.zero;
             spacecraft.rotation = p.Rot;

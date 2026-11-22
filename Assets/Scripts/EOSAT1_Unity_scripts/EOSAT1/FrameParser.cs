@@ -13,6 +13,8 @@ namespace EOSAT1
     {
         public DeployState State;
         public float Fraction;   // 0..1 (wings); antenna has no fraction (0 or 1)
+        public bool HasRawFraction;
+        public float RawFraction; // the value in the data before clamping (Plausibility warns when it is outside 0..1)
     }
 
     /// <summary>
@@ -42,6 +44,8 @@ namespace EOSAT1
         public double Speed = 1.0;
 
         public Vector3 PosEciKm;          // Earth centre at origin
+        public bool HasVel;               // orbit.vel_eci_km_s was present (optional; used by the plausibility checks)
+        public Vector3 VelEciKmS;
         public Quaternion QBodyToEci;     // [x,y,z,w], normalised
         public Vector3 SunDirEci;         // unit vector
         public bool InEclipse;
@@ -73,6 +77,9 @@ namespace EOSAT1
         public bool AntennaDeployed;      // truth: is the antenna out
         public string RawJson = "";       // for the raw-data panel (DC13)
         public double ReceivedAtRealtime; // set by the receiver (Time.realtimeSinceStartupAsDouble)
+
+        /// <summary>A shallow copy (tests: edit one field of a good frame).</summary>
+        public StateFrame Clone() { return (StateFrame)MemberwiseClone(); }
     }
 
     public enum ParseKind { State, Hello, Ignored, Bad }
@@ -187,6 +194,11 @@ namespace EOSAT1
             f.PosEciKm = Vec3(r, "orbit.pos_eci_km");
             if (f.PosEciKm.sqrMagnitude < 1f)
                 throw new FormatException("orbit.pos_eci_km is (almost) zero");
+            if (Opt(r, "orbit.vel_eci_km_s") != null)
+            {
+                try { f.VelEciKmS = Vec3(r, "orbit.vel_eci_km_s"); f.HasVel = true; }
+                catch (FormatException) { f.HasVel = false; }           // optional field: a bad one is ignored, not fatal
+            }
 
             var qa = Need(r, "attitude.q_body_to_eci") as JArray;
             if (qa == null || qa.Count != 4)
@@ -359,7 +371,11 @@ namespace EOSAT1
 
             JToken fr = (o as JObject) != null ? ((JObject)o)["fraction"] : null;
             if (hasFraction && fr != null && (fr.Type == JTokenType.Float || fr.Type == JTokenType.Integer))
-                d.Fraction = Mathf.Clamp01((float)fr);
+            {
+                d.RawFraction = (float)fr;
+                d.HasRawFraction = true;
+                d.Fraction = Mathf.Clamp01(d.RawFraction);
+            }
             else
                 d.Fraction = d.State == DeployState.Deployed ? 1f : 0f;
 
