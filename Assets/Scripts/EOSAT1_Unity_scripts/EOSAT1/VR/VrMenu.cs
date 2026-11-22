@@ -386,6 +386,8 @@ namespace EOSAT1
                 if (ui.GroundTrack != null && ui.GroundTrack.LastMessage.Length > 0) sb.AppendLine(ui.GroundTrack.LastMessage);
                 XrSession xr = XrSession.Instance;
                 if (xr != null) sb.AppendLine(xr.CurrentMode + ": " + xr.ModeNote);
+                string controllers = VrInput.ControllerSummary();
+                if (XrSession.HeadsetLike) sb.AppendLine(controllers.Length > 0 ? Loc.T("controllers", controllers) : Loc.T("controllers_none"));
                 if (pr != null && !pr.Running && !string.IsNullOrEmpty(pr.LastReport)) sb.AppendLine(Loc.T("perf_done"));
                 info.text = sb.ToString();
             });
@@ -393,7 +395,10 @@ namespace EOSAT1
 
         void BuildHelp(RectTransform p)
         {
-            Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "help_text", 27f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            TextMeshProUGUI help = Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "help_text", 27f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            help.enableAutoSizing = true;          // the French lines are longer: shrink a little rather than overflow
+            help.fontSizeMin = 20f;
+            help.fontSizeMax = 27f;
             VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
             firstControl[Page.Help] = back.gameObject;
         }

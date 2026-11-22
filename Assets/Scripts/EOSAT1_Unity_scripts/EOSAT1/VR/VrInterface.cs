@@ -46,6 +46,10 @@ namespace EOSAT1
         public RatePlotPanel Plot { get; private set; }
         public GroundTrackPanel GroundTrack { get; private set; }
         public VrComfort Comfort { get; private set; }
+        /// <summary>World-space "Menu" buttons for the laser pointer: under the status panel, and on the left wrist.</summary>
+        public VrButton PanelMenuButton { get; private set; }
+        public VrButton WristMenuButton { get; private set; }
+        Canvas menuButtonCanvas, wristCanvas;
         public bool Built { get; private set; }
 
         // what is shown (the "Show" page). Extras = everything except the spacecraft, Earth and Sun themselves.
@@ -99,6 +103,21 @@ namespace EOSAT1
             }
             Place();
             ReadControllers();
+            LogControllersWhenTheyChange();
+        }
+
+        string loggedControllers = "";
+        float nextControllerCheck;
+
+        /// <summary>Writes the controllers the runtime gives us to the session log (which interaction profile was used).</summary>
+        void LogControllersWhenTheyChange()
+        {
+            if (!headset || Time.unscaledTime < nextControllerCheck) return;
+            nextControllerCheck = Time.unscaledTime + 2f;
+            string now = VrInput.ControllerSummary();
+            if (now == loggedControllers) return;
+            loggedControllers = now;
+            if (viz != null) viz.LogNote("XR controllers: " + (now.Length > 0 ? now : "none"));
         }
 
         void Build()
@@ -120,6 +139,28 @@ namespace EOSAT1
             foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, Menu.Canvas })
                 c.transform.SetParent(anchor, false);
 
+            // A "Menu" button the laser pointer can click (works with any controller, even one without a menu
+            // button, and with hand tracking). Headset only: the desktop has Tab and its own button.
+            if (headset)
+            {
+                menuButtonCanvas = VrUi.Panel("VR Menu Button", 420f, 112f, cam);
+                menuButtonCanvas.transform.SetParent(anchor, false);
+                PanelMenuButton = VrUi.Button(menuButtonCanvas.transform, 8f, 8f, 404f, 96f, "", ToggleMenu, VrUi.BodyText);
+                if (xr.LeftHand != null)
+                {
+                    // on the left wrist: just above the controller, tilted towards the eyes
+                    wristCanvas = VrUi.Panel("VR Wrist Menu Button", 300f, 104f, cam);
+                    Transform w = wristCanvas.transform;
+                    w.SetParent(xr.LeftHand, false);
+                    w.localPosition = new Vector3(0f, 0.055f, -0.06f);
+                    w.localRotation = Quaternion.Euler(50f, 0f, 0f);
+                    w.localScale = Vector3.one * VrUi.MetersPerPixel * 0.45f;
+                    WristMenuButton = VrUi.Button(w, 6f, 6f, 288f, 92f, "", ToggleMenu, VrUi.TitleText);
+                }
+                RelabelMenuButtons();
+                Loc.Changed += RelabelMenuButtons;
+            }
+
             // In a headset the status and the plot start visible and the menu closed (the controls page of the
             // menu explains the buttons). On the desktop everything starts hidden: the desktop overlay is there.
             SetShowStatus(headset);
@@ -134,8 +175,39 @@ namespace EOSAT1
             Built = true;
         }
 
+        /// <summary>Open or close the VR menu (controller menu button, Tab, or one of the "Menu" buttons).</summary>
+        public void ToggleMenu()
+        {
+            if (Menu == null) return;
+            Menu.SetOpen(!Menu.IsOpen);
+            RelabelMenuButtons();
+        }
+
+        void RelabelMenuButtons()
+        {
+            bool open = Menu != null && Menu.IsOpen;
+            if (PanelMenuButton != null) { PanelMenuButton.Label = Loc.T(open ? "menu_btn_close" : "menu_btn"); PanelMenuButton.SetActive(open); }
+            if (WristMenuButton != null) { WristMenuButton.Label = Loc.T(open ? "close" : "menu_short"); WristMenuButton.SetActive(open); }
+        }
+
+        void OnGUI()
+        {
+            // desktop only: a visible way to the same menu as the Tab key
+            if (!Built || headset || viz == null || viz.hideInterfaceFor2D || XrSession.DesktopOverlayHidden || Menu == null) return;
+            int fs = VizController.OverlayFontSize;
+            var style = new GUIStyle(GUI.skin.button) { fontSize = fs };
+            float w = Mathf.Max(150f, fs * 10f), h = fs * 2f;
+            if (GUI.Button(new Rect(10f, Screen.height - 10f - h - (h + 4f) * 0f - DesktopMenuButtonLift, w, h),
+                    Loc.T(Menu.IsOpen ? "menu_btn_close" : "menu_btn_desktop"), style))
+                ToggleMenu();
+        }
+
+        /// <summary>Height kept free at the bottom-left for the view buttons drawn by CameraRig.</summary>
+        static float DesktopMenuButtonLift { get { return CameraRig.ViewNames.Length * 34f + 8f; } }
+
         void OnDestroy()
         {
+            Loc.Changed -= RelabelMenuButtons;
             if (Input != null) Input.Dispose();
             if (skybox != null) RenderSettings.skybox = skybox;
         }
@@ -158,6 +230,7 @@ namespace EOSAT1
                 Put(Status.Canvas, new Vector3(-0.80f, -0.05f, 0.80f), 0f);
                 Put(Plot.Canvas, new Vector3(0.84f, -0.05f, 0.80f), 0f);
                 Put(GroundTrack.Canvas, new Vector3(0.84f, -0.56f, 0.72f), 30f);
+                if (menuButtonCanvas != null) Put(menuButtonCanvas, new Vector3(-0.80f, -0.50f, 0.78f), 20f);
             }
             else
             {
@@ -247,7 +320,15 @@ namespace EOSAT1
 
         void ReadControllers()
         {
-            if (Input.MenuButton.WasPressedThisFrame()) Menu.SetOpen(!Menu.IsOpen);
+            if (Input.MenuButton.WasPressedThisFrame())
+            {
+                ToggleMenu();
+                if (viz != null) viz.LogNote("menu " + (Menu.IsOpen ? "opened" : "closed") + " with the controller / keyboard menu binding");
+            }
+            else if (PanelMenuButton != null && PanelMenuButton.Label != Loc.T(Menu.IsOpen ? "menu_btn_close" : "menu_btn"))
+            {
+                RelabelMenuButtons();     // the menu was closed from inside (Close / B)
+            }
 
             if (Menu.IsOpen)
             {

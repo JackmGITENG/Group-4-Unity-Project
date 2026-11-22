@@ -54,6 +54,12 @@ namespace EOSAT1
             { "tab_show",    new[] { "Show", "Afficher" } },
             { "tab_info",    new[] { "Info", "Info" } },
             { "close",       new[] { "Close", "Fermer" } },
+            { "menu_btn",    new[] { "Menu", "Menu" } },
+            { "menu_short",  new[] { "Menu", "Menu" } },
+            { "menu_btn_close", new[] { "Close menu", "Fermer le menu" } },
+            { "menu_btn_desktop", new[] { "Menu (Tab)", "Menu (Tab)" } },
+            { "controllers", new[] { "Controllers: {0}", "Manettes : {0}" } },
+            { "controllers_none", new[] { "Controllers: none seen yet", "Manettes : aucune détectée" } },
             { "back",        new[] { "Back", "Retour" } },
             { "on",          new[] { "ON", "OUI" } },
             { "off",         new[] { "OFF", "NON" } },
@@ -190,33 +196,33 @@ namespace EOSAT1
             { "axes_named",  new[] { "Spacecraft axes named as: {0}", "Axes du satellite nommés selon : {0}" } },
             { "help_text",   new[] {
                 "LEFT controller\n" +
-                "  Menu button or Y: open / close this menu\n" +
-                "  Stick: move round the spacecraft\n" +
-                "  X: hide / show the arrows and axes\n" +
+                "  Menu button, Y, or press the left stick: open / close this menu\n" +
+                "  (or point at a \"Menu\" button: under the status panel or on the left wrist)\n" +
+                "  Stick: move round the spacecraft     X: hide / show arrows and axes\n" +
                 "  Grip: one step back in time\n" +
                 "RIGHT controller\n" +
-                "  Stick left / right: previous / next view\n" +
-                "  Stick up / down: closer / further\n" +
+                "  Stick left / right: previous / next view     up / down: closer / further\n" +
                 "  Press the stick: re-centre the view\n" +
-                "  A: pause / play     B: back to live\n" +
-                "  Grip: one step forward in time\n" +
+                "  A: pause / play     B: back to live     Grip: one step forward\n" +
                 "IN THE MENU\n" +
                 "  Either stick moves the highlight, A or trigger selects, B goes back.\n" +
-                "  You can also point with the right controller and pull the trigger.",
+                "  Or point with the right controller and pull the trigger.\n" +
+                "Other headsets (Index, Vive, WMR): Menu = Menu / System / B button; A, B = the face buttons.\n" +
+                "PC keyboard: Tab = menu.",
                 "Manette GAUCHE\n" +
-                "  Bouton Menu ou Y : ouvrir / fermer ce menu\n" +
-                "  Manche : tourner autour du satellite\n" +
-                "  X : masquer / afficher les flèches et les axes\n" +
+                "  Bouton Menu, Y, ou appui sur le manche gauche : ouvrir / fermer ce menu\n" +
+                "  (ou visez un bouton « Menu » : sous le panneau d'état ou au poignet gauche)\n" +
+                "  Manche : tourner autour du satellite     X : masquer / afficher flèches et axes\n" +
                 "  Gâchette latérale : reculer d'un pas dans le temps\n" +
                 "Manette DROITE\n" +
-                "  Manche gauche / droite : vue précédente / suivante\n" +
-                "  Manche haut / bas : plus près / plus loin\n" +
+                "  Manche gauche / droite : vue précédente / suivante     haut / bas : plus près / plus loin\n" +
                 "  Appui sur le manche : recentrer la vue\n" +
-                "  A : pause / lecture     B : retour au direct\n" +
-                "  Gâchette latérale : avancer d'un pas dans le temps\n" +
+                "  A : pause / lecture     B : retour au direct     Gâchette latérale : un pas en avant\n" +
                 "DANS LE MENU\n" +
                 "  Un manche déplace la sélection, A ou la gâchette valide, B revient en arrière.\n" +
-                "  On peut aussi pointer avec la manette droite et appuyer sur la gâchette." } },
+                "  Ou visez avec la manette droite et appuyez sur la gâchette.\n" +
+                "Autres casques (Index, Vive, WMR) : Menu = bouton Menu / Système / B ; A, B = boutons de face.\n" +
+                "Clavier du PC : Tab = menu." } },
 
             // ---- data link page
             { "dl_source",   new[] { "Source", "Source" } },

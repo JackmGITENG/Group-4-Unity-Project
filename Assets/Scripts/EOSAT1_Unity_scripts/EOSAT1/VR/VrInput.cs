@@ -6,19 +6,27 @@ using UnityEngine.InputSystem.UI;
 namespace EOSAT1
 {
     /// <summary>
-    /// All controller input in one place (Quest 2 Touch controllers through OpenXR), plus keyboard stand-ins so
-    /// the same code can be exercised at a desk.
+    /// All controller input in one place, plus keyboard stand-ins so the same code can be exercised at a desk.
     ///
-    ///   Controller                    Keyboard stand-in (desktop / simulated headset)
-    ///   left Menu button, or Y        Tab
-    ///   left stick                    H / K (left / right), U / J (up / down)
-    ///   right stick                   [ / ] (left / right), PageUp / PageDown (up / down)
-    ///   A  (right, lower button)      Space
-    ///   B  (right, upper button)      Backspace
-    ///   X  (left, lower button)       N
-    ///   left grip / right grip        , / .
-    ///   right stick click             Home
-    ///   in the menu: stick + A + B    W A S D + Enter + Esc
+    /// Every binding uses the GENERIC XR usages ({MenuButton}, {PrimaryButton}, {SecondaryButton}, {TriggerButton},
+    /// {GripButton}, {Primary2DAxis}, {Primary2DAxisClick}) and never an Oculus-only control path, so the same
+    /// actions work with every OpenXR interaction profile enabled for Windows: Oculus Touch (Quest 2), Meta Quest
+    /// Touch Plus / Pro (Quest 3 / Pro), Valve Index, HTC Vive, Windows Mixed Reality / HP Reverb G2 and the
+    /// Khronos Simple Controller. Quest 2 buttons are exactly as before.
+    ///
+    ///   Controller (Quest names; other controllers in brackets)          Keyboard stand-in
+    ///   left Menu button (Vive / WMR: Menu; Index: System),             Tab
+    ///     or Y (Index: B), or a click of the left stick / trackpad
+    ///   left stick                                                       H / K (left / right), U / J (up / down)
+    ///   right stick                                                      [ / ] (left / right), PageUp / PageDown
+    ///   A  (right, lower button)                                         Space
+    ///   B  (right, upper button)                                         Backspace
+    ///   X  (left, lower button)                                          N
+    ///   left grip / right grip                                           , / .
+    ///   right stick click                                                Home
+    ///   in the menu: stick + A + B                                       W A S D + Enter + Esc
+    /// The world-space "Menu" buttons (under the status panel and on the left wrist) open the menu with the laser
+    /// pointer, for controllers that have none of the buttons above (hand tracking, Khronos Simple Controller).
     ///
     /// It also sets up Unity's UI input (EventSystem + InputSystemUIInputModule) so that world-space panels
     /// work with the mouse, with the right controller's ray + trigger, and with stick + A / B navigation.
@@ -35,21 +43,22 @@ namespace EOSAT1
             asset = ScriptableObject.CreateInstance<InputActionAsset>();
             asset.name = "EOSAT1 input (made in code)";
             controls = asset.AddActionMap("EOSAT1 controls");
-            MenuButton = Button(controls, "Menu", "<XRController>{LeftHand}/menu", "<XRController>{LeftHand}/secondaryButton", "<Keyboard>/tab");
-            A = Button(controls, "A", "<XRController>{RightHand}/primaryButton", "<Keyboard>/space");
-            B = Button(controls, "B", "<XRController>{RightHand}/secondaryButton", "<Keyboard>/backspace");
-            X = Button(controls, "X", "<XRController>{LeftHand}/primaryButton", "<Keyboard>/n");
-            LeftGrip = Button(controls, "Left grip", "<XRController>{LeftHand}/gripPressed", "<Keyboard>/comma");
-            RightGrip = Button(controls, "Right grip", "<XRController>{RightHand}/gripPressed", "<Keyboard>/period");
-            RightStickClick = Button(controls, "Right stick click", "<XRController>{RightHand}/thumbstickClicked", "<Keyboard>/home");
+            MenuButton = Button(controls, "Menu", "<XRController>{LeftHand}/{MenuButton}", "<XRController>{LeftHand}/menuButton",
+                "<XRController>{LeftHand}/{SecondaryButton}", "<XRController>{LeftHand}/{Primary2DAxisClick}", "<Keyboard>/tab");
+            A = Button(controls, "A", "<XRController>{RightHand}/{PrimaryButton}", "<Keyboard>/space");
+            B = Button(controls, "B", "<XRController>{RightHand}/{SecondaryButton}", "<Keyboard>/backspace");
+            X = Button(controls, "X", "<XRController>{LeftHand}/{PrimaryButton}", "<Keyboard>/n");
+            LeftGrip = Button(controls, "Left grip", "<XRController>{LeftHand}/{GripButton}", "<Keyboard>/comma");
+            RightGrip = Button(controls, "Right grip", "<XRController>{RightHand}/{GripButton}", "<Keyboard>/period");
+            RightStickClick = Button(controls, "Right stick click", "<XRController>{RightHand}/{Primary2DAxisClick}", "<Keyboard>/home");
 
             LeftStick = controls.AddAction("Left stick", InputActionType.Value, expectedControlLayout: "Vector2");
-            LeftStick.AddBinding("<XRController>{LeftHand}/thumbstick");
+            LeftStick.AddBinding("<XRController>{LeftHand}/{Primary2DAxis}");
             LeftStick.AddCompositeBinding("2DVector")
                 .With("Up", "<Keyboard>/u").With("Down", "<Keyboard>/j").With("Left", "<Keyboard>/h").With("Right", "<Keyboard>/k");
 
             RightStick = controls.AddAction("Right stick", InputActionType.Value, expectedControlLayout: "Vector2");
-            RightStick.AddBinding("<XRController>{RightHand}/thumbstick");
+            RightStick.AddBinding("<XRController>{RightHand}/{Primary2DAxis}");
             RightStick.AddCompositeBinding("2DVector")
                 .With("Up", "<Keyboard>/pageUp").With("Down", "<Keyboard>/pageDown").With("Left", "<Keyboard>/leftBracket").With("Right", "<Keyboard>/rightBracket");
 
@@ -57,24 +66,43 @@ namespace EOSAT1
             point = ui.AddAction("Point", InputActionType.PassThrough, "<Mouse>/position", expectedControlLayout: "Vector2");
             click = ui.AddAction("Click", InputActionType.PassThrough, expectedControlLayout: "Button");
             click.AddBinding("<Mouse>/leftButton");
-            click.AddBinding("<XRController>{RightHand}/triggerPressed");
+            click.AddBinding("<XRController>{RightHand}/{TriggerButton}");
+            click.AddBinding("<XRController>{RightHand}/{PointerActivated}");   // hand tracking (Hand Interaction profile): pinch to click
             scroll = ui.AddAction("Scroll", InputActionType.PassThrough, "<Mouse>/scroll", expectedControlLayout: "Vector2");
             trackedPosition = ui.AddAction("Tracked position", InputActionType.PassThrough, "<XRController>{RightHand}/pointerPosition", expectedControlLayout: "Vector3");
             trackedRotation = ui.AddAction("Tracked rotation", InputActionType.PassThrough, "<XRController>{RightHand}/pointerRotation", expectedControlLayout: "Quaternion");
             move = ui.AddAction("Move", InputActionType.PassThrough, expectedControlLayout: "Vector2");
-            move.AddBinding("<XRController>{LeftHand}/thumbstick");
-            move.AddBinding("<XRController>{RightHand}/thumbstick");
+            move.AddBinding("<XRController>{LeftHand}/{Primary2DAxis}");
+            move.AddBinding("<XRController>{RightHand}/{Primary2DAxis}");
             move.AddCompositeBinding("2DVector")
                 .With("Up", "<Keyboard>/w").With("Down", "<Keyboard>/s").With("Left", "<Keyboard>/a").With("Right", "<Keyboard>/d");
             submit = ui.AddAction("Submit", InputActionType.Button);
-            submit.AddBinding("<XRController>{RightHand}/primaryButton");
+            submit.AddBinding("<XRController>{RightHand}/{PrimaryButton}");
             submit.AddBinding("<Keyboard>/enter");
             cancel = ui.AddAction("Cancel", InputActionType.Button);
-            cancel.AddBinding("<XRController>{RightHand}/secondaryButton");
+            cancel.AddBinding("<XRController>{RightHand}/{SecondaryButton}");
             cancel.AddBinding("<Keyboard>/escape");
 
             controls.Enable();
             ui.Enable();
+        }
+
+        /// <summary>
+        /// The XR controllers the Input System sees right now, e.g. "Oculus Touch Controller (L, R)": shown on the Info
+        /// page and written to the session log, so a test sheet can record which interaction profile the runtime chose.
+        /// </summary>
+        public static string ControllerSummary()
+        {
+            var names = new System.Collections.Generic.List<string>();
+            foreach (InputDevice d in InputSystem.devices)
+            {
+                if (!(d is UnityEngine.InputSystem.XR.XRController)) continue;
+                string side = UnityEngine.InputSystem.Utilities.ReadOnlyArrayExtensions.Contains(d.usages, UnityEngine.InputSystem.CommonUsages.LeftHand) ? "L"
+                    : UnityEngine.InputSystem.Utilities.ReadOnlyArrayExtensions.Contains(d.usages, UnityEngine.InputSystem.CommonUsages.RightHand) ? "R" : "?";
+                string n = string.IsNullOrEmpty(d.displayName) ? d.layout : d.displayName;
+                names.Add(n + " (" + side + ")");
+            }
+            return names.Count == 0 ? "" : string.Join(", ", names);
         }
 
         static InputAction Button(InputActionMap map, string name, params string[] paths)
