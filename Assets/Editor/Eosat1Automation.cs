@@ -34,7 +34,12 @@ namespace EOSAT1.EditorTools
         [MenuItem("EOSAT1/Build/Design Day: user build + developer build")]
         public static void BuildDesignDay()
         {
-            bool ok = Build(UserBuildFolder, true) && Build(DevBuildFolder, false);
+            // -eosatOnly user | dev builds just one of the two (e.g. while the other folder's EOSAT1.exe is running a test)
+            string only = null;
+            string[] args = Environment.GetCommandLineArgs();
+            int k = Array.IndexOf(args, "-eosatOnly");
+            if (k >= 0 && k + 1 < args.Length) only = args[k + 1].ToLowerInvariant();
+            bool ok = (only == "dev" || Build(UserBuildFolder, true)) && (only == "user" || Build(DevBuildFolder, false));
             Debug.Log(ok ? "EOSAT1 Design Day builds OK: " + Path.GetFullPath(UserBuildFolder) + " and " + Path.GetFullPath(DevBuildFolder)
                          : "EOSAT1 Design Day builds FAILED (see above)");
             if (QuitWanted) EditorApplication.Exit(ok ? 0 : 1);
