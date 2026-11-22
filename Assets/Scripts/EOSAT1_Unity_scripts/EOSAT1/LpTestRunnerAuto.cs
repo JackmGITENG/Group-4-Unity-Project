@@ -142,6 +142,9 @@ namespace EOSAT1
             viz.Unfreeze();
             PlaybackController pb = FindAnyObjectByType<PlaybackController>();
             if (pb != null) pb.Resume();
+            // let the feed settle first: the offline tests just above block the main thread for several seconds, and the
+            // sample-file reader catches up on the rows it owes for a moment afterwards (a person always waits here too)
+            yield return new WaitForSecondsRealtime(3f);
             pauseTimes.Clear();
             resumeTimes.Clear();
             for (int i = 0; i < 3; i++)
