@@ -369,6 +369,28 @@ MonoBehaviour:
   targetOpenXRApiVersion: 
   required: 0
   customRuntimeLoaderName: 
+--- !u!114 &-5037327903527181755
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3d8e2b7c9f1a4c6e9b0d5f2a8c7e1b43, type: 3}
+  m_Name: SessionStateFeature Standalone
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.SessionStateFeature
+  m_enabled: 1
+  nameUi: EOSAT1 session state log
+  version: 1.0.0
+  featureIdInternal: com.artemis3gp4.eosat1.sessionstate
+  openxrExtensionStrings: 
+  company: Artemis 3 - GP4
+  priority: 0
+  targetOpenXRApiVersion: 
+  required: 0
+  customRuntimeLoaderName: 
 --- !u!114 &-4937132045902755456
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -469,6 +491,7 @@ MonoBehaviour:
   - {fileID: 4227735064670966485}
   - {fileID: -4499801246270959610}
   - {fileID: 3744171311815792642}
+  - {fileID: -5037327903527181755}
   customLoaderName: 
   m_renderMode: 1
   m_latencyOptimization: 0

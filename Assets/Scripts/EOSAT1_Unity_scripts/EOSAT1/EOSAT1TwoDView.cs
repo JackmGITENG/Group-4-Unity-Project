@@ -20,7 +20,9 @@ namespace EOSAT1
         [SerializeField] private Sprite spacecraftSprite;
 
         [Header("Angular Rate Graph (now the spin-rate plot panel)")]
+#pragma warning disable 0414   // kept so the scene still loads the value
         [SerializeField] private float graphWindowSeconds = 120f;
+#pragma warning restore 0414
 
         private VizController viz;
         private VrInterface ui;
