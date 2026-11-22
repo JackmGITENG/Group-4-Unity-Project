@@ -16,9 +16,12 @@ namespace EOSAT1
     ///   - "Show" lets the user switch off everything they do not need.
     ///
     /// Layout (headset): the panels sit on a frame fixed to the user's floor, lined up with the view:
-    /// the menu low in front like a lectern, status on the left, spin-rate plot on the right, the spacecraft
-    /// straight ahead between them. They never follow the head, so there is no swimming text.
-    /// On the desktop the same panels are shown in front of the camera; the menu is closed until Tab is pressed.
+    /// the menu low in front like a lectern, status on the left, the spacecraft straight ahead, and on the right
+    /// one "mission data" column (Design Day, 22 Nov 2026): the 2D orbit view on top (based on Anna-Maria Jebran's
+    /// 2D view), the spin-rate plot in the middle, the ground track (browser button + optional snapshot) below.
+    /// They never follow the head, so there is no swimming text.
+    /// On the desktop the same panels are shown in front of the camera; the menu is closed until Tab is pressed and
+    /// the mission data column opens with the "Mission data (2D view)" button.
     /// </summary>
     public class VrInterface : MonoBehaviour
     {
@@ -45,6 +48,7 @@ namespace EOSAT1
         public StatusPanel Status { get; private set; }
         public RatePlotPanel Plot { get; private set; }
         public GroundTrackPanel GroundTrack { get; private set; }
+        public OrbitMapPanel OrbitMap { get; private set; }
         public VrComfort Comfort { get; private set; }
         /// <summary>World-space "Menu" buttons for the laser pointer: under the status panel, and on the left wrist.</summary>
         public VrButton PanelMenuButton { get; private set; }
@@ -56,6 +60,9 @@ namespace EOSAT1
         public bool ShowStatus { get; private set; }
         public bool ShowPlot { get; private set; }
         public bool ShowGroundTrack { get; private set; }
+        public bool ShowOrbitMap { get; private set; }
+        /// <summary>True when the whole right-hand column (2D orbit, spin rate, ground track) is shown.</summary>
+        public bool ShowMissionData { get { return ShowOrbitMap && ShowPlot && ShowGroundTrack; } }
         public bool ShowStars { get; private set; }
         public bool ShowOrbit { get; private set; }
 
@@ -135,8 +142,9 @@ namespace EOSAT1
             Status = StatusPanel.Create(viz, cam);
             Plot = RatePlotPanel.Create(viz, cam);
             GroundTrack = GroundTrackPanel.Create(cam);
+            OrbitMap = OrbitMapPanel.Create(viz, cam);
             Menu = VrMenu.Create(this, cam);
-            foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, Menu.Canvas })
+            foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, OrbitMap.Canvas, Menu.Canvas })
                 c.transform.SetParent(anchor, false);
 
             // A "Menu" button the laser pointer can click (works with any controller, even one without a menu
@@ -164,8 +172,7 @@ namespace EOSAT1
             // In a headset the status and the plot start visible and the menu closed (the controls page of the
             // menu explains the buttons). On the desktop everything starts hidden: the desktop overlay is there.
             SetShowStatus(headset);
-            SetShowPlot(headset);
-            SetShowGroundTrack(false);
+            SetShowMissionData(headset);
             Menu.SetOpen(false);
 
             // the older prototype panel is replaced by these panels in a headset
@@ -228,8 +235,10 @@ namespace EOSAT1
                 }
                 Put(Menu.Canvas, new Vector3(0f, -0.46f, 0.72f), 42f);
                 Put(Status.Canvas, new Vector3(-0.80f, -0.05f, 0.80f), 0f);
-                Put(Plot.Canvas, new Vector3(0.84f, -0.05f, 0.80f), 0f);
-                Put(GroundTrack.Canvas, new Vector3(0.84f, -0.56f, 0.72f), 30f);
+                // mission data column on the right: 2D orbit (top, tilted down to the eyes), spin rate, ground track
+                Put(OrbitMap.Canvas, new Vector3(0.84f, 0.31f, 0.80f), -15f, ColumnScale);
+                Put(Plot.Canvas, new Vector3(0.84f, -0.08f, 0.82f), 0f, ColumnScale);
+                Put(GroundTrack.Canvas, new Vector3(0.84f, -0.47f, 0.76f), 22f, ColumnScale);
                 if (menuButtonCanvas != null) Put(menuButtonCanvas, new Vector3(-0.80f, -0.50f, 0.78f), 20f);
             }
             else
@@ -237,15 +246,20 @@ namespace EOSAT1
                 // desktop: in front of the camera, small enough to leave the spacecraft visible in the middle
                 Put(Menu.Canvas, new Vector3(0f, -0.02f, 1.15f), 0f);
                 Put(Status.Canvas, new Vector3(-0.78f, 0.12f, 1.25f), 0f);
-                Put(Plot.Canvas, new Vector3(0.80f, 0.14f, 1.25f), 0f);
-                Put(GroundTrack.Canvas, new Vector3(0.80f, -0.36f, 1.25f), 0f);
+                Put(OrbitMap.Canvas, new Vector3(0.80f, 0.42f, 1.25f), 0f, DesktopColumnScale);
+                Put(Plot.Canvas, new Vector3(0.80f, 0.10f, 1.25f), 0f, DesktopColumnScale);
+                Put(GroundTrack.Canvas, new Vector3(0.80f, -0.22f, 1.25f), 0f, DesktopColumnScale);
             }
         }
 
+        /// <summary>Size of the mission data column's panels relative to the other panels (headset / desktop).</summary>
+        const float ColumnScale = 0.85f, DesktopColumnScale = 0.70f;
+
         /// <summary>Places a panel in the frame, turned to face the user, with its top tilted away by tiltDeg.</summary>
-        static void Put(Canvas c, Vector3 localPosition, float tiltDeg)
+        static void Put(Canvas c, Vector3 localPosition, float tiltDeg, float scale = 1f)
         {
             Transform t = c.transform;
+            t.localScale = Vector3.one * VrUi.MetersPerPixel * scale;
             t.localPosition = localPosition;
             Vector3 flat = new Vector3(localPosition.x, 0f, localPosition.z);
             Quaternion face = flat.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(flat.normalized, Vector3.up) : Quaternion.identity;
@@ -257,6 +271,15 @@ namespace EOSAT1
         public void SetShowStatus(bool on) { ShowStatus = on; Status.Canvas.gameObject.SetActive(on); }
         public void SetShowPlot(bool on) { ShowPlot = on; Plot.Canvas.gameObject.SetActive(on); }
         public void SetShowGroundTrack(bool on) { ShowGroundTrack = on; GroundTrack.Canvas.gameObject.SetActive(on); }
+        public void SetShowOrbitMap(bool on) { ShowOrbitMap = on; OrbitMap.Canvas.gameObject.SetActive(on); }
+
+        /// <summary>The whole right-hand column at once: 2D orbit view, spin-rate plot and ground track.</summary>
+        public void SetShowMissionData(bool on)
+        {
+            SetShowOrbitMap(on);
+            SetShowPlot(on);
+            SetShowGroundTrack(on);
+        }
 
         public void SetShowStars(bool on)
         {
@@ -312,8 +335,7 @@ namespace EOSAT1
             ShowLabels = on;
             SetShowOrbit(on);
             SetShowStatus(on);
-            SetShowPlot(on);
-            if (!on) SetShowGroundTrack(false);
+            SetShowMissionData(on);
         }
 
         // ------------------------------------------------------------------ controller buttons

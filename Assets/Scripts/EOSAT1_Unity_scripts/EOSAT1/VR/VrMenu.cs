@@ -299,7 +299,7 @@ namespace EOSAT1
 
         void BuildShow(RectTransform p)
         {
-            float w = (PageW - VrUi.Gap) / 2f, h = 86f, gap = 10f;
+            float w = (PageW - VrUi.Gap) / 2f, h = 70f, gap = 8f;
             var items = new List<(string key, Func<bool> get, Action<bool> set)>
             {
                 ("show_body_axes",  () => ui.ShowBodyAxes,    v => ui.ShowBodyAxes = v),
@@ -312,16 +312,18 @@ namespace EOSAT1
                 ("show_plot",       () => ui.ShowPlot,        v => ui.SetShowPlot(v)),
                 ("show_stars",      () => ui.ShowStars,       v => ui.SetShowStars(v)),
                 ("show_track",      () => ui.ShowGroundTrack, v => ui.SetShowGroundTrack(v)),
+                ("show_orbit2d",    () => ui.ShowOrbitMap,    v => ui.SetShowOrbitMap(v)),
+                ("show_mission",    () => ui.ShowMissionData, v => ui.SetShowMissionData(v)),
             };
             var buttons = new VrButton[items.Count];
             for (int i = 0; i < items.Count; i++)
             {
                 var item = items[i];
-                buttons[i] = Btn(p, (i % 2) * (w + VrUi.Gap), (i / 2) * (h + gap), w, h, null, () => item.set(!item.get()));
+                buttons[i] = Btn(p, (i % 2) * (w + VrUi.Gap), (i / 2) * (h + gap), w, h, null, () => item.set(!item.get()), VrUi.SmallText);
             }
             firstControl[Page.Show] = buttons[0].gameObject;
 
-            float y = 5f * (h + gap) + 6f;
+            float y = 6f * (h + gap) + 6f;
             Btn(p, 0, y, w, VrUi.ButtonHeight, "hide_all", () => ui.SetAllExtras(false));
             Btn(p, w + VrUi.Gap, y, w, VrUi.ButtonHeight, "show_all", () => ui.SetAllExtras(true));
 
