@@ -1215,6 +1215,7 @@ MonoBehaviour:
   csvFramesPerSecond: 5
   host: 127.0.0.1
   port: 8100
+  wsUrl: wss://ops.c2o.live/vr
   spacecraft: {fileID: 1440359888}
   spacecraftBody: {fileID: 0}
   earth: {fileID: 1161200398}
