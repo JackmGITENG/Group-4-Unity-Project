@@ -223,8 +223,9 @@ namespace EOSAT1
             warnTexture.SetPixel(0, 0, new Color(1f, 0.1f, 0.1f, 0.18f));   // translucent red: the spacecraft stays visible
             warnTexture.Apply();
 
-            eventLogPath = Path.Combine(Application.persistentDataPath, "lp_health_events.txt");
-            try { File.WriteAllText(eventLogPath, ""); } catch { }   // each Play starts a clean event log
+            // one events file per run, next to the other logs (vr_logs), so the team finds it after a demo
+            eventLogPath = Path.Combine(AppInfo.LogFolder, "events_" + System.DateTime.Now.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) + ".txt");
+            try { File.WriteAllText(eventLogPath, "EOSAT-1 VR events " + System.DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + "\n"); } catch { }
 
             if (earth != null)
             {
@@ -443,7 +444,11 @@ namespace EOSAT1
             healthEvents.Add(line);
             Debug.Log("EOSAT1 " + line);
             try { File.AppendAllText(eventLogPath, line + "\n"); } catch { }
+            if (NoteLogged != null) NoteLogged(note);
         }
+
+        /// <summary>Raised for every note (the session recorder copies them into the live recording).</summary>
+        public event System.Action<string> NoteLogged;
 
         /// <summary>
         /// Puts one frame on screen. Public so the LP tests can drive exactly the same code path

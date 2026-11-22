@@ -158,7 +158,12 @@ namespace EOSAT1
             // floor-level tracking origin when the runtime offers it (the rig maths works with either)
             var inputs = new List<XRInputSubsystem>();
             SubsystemManager.GetSubsystems(inputs);
-            foreach (XRInputSubsystem s in inputs) s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
+            foreach (XRInputSubsystem s in inputs)
+            {
+                s.TrySetTrackingOriginMode(TrackingOriginModeFlags.Floor);
+                s.trackingOriginUpdated += OnTrackingOriginUpdated;     // the runtime recentred (long press of the Oculus button, headset put back on ...)
+                watchedInputs.Add(s);
+            }
 
             // which runtime and which headset: written to the log and shown on the Info page (test sheet evidence)
             string runtime = "";
@@ -271,6 +276,7 @@ namespace EOSAT1
 
         void Update()
         {
+            if (CurrentMode == Mode.Headset) WatchSession();
             if (CurrentMode != Mode.SimulatedHeadset || Head == null) return;
             Keyboard kb = Keyboard.current;
             if (kb != null && kb.f1Key.wasPressedThisFrame) showOverlayInSim = !showOverlayInSim;
@@ -311,6 +317,90 @@ namespace EOSAT1
             GUI.Label(new Rect(10f, Screen.height - 26f, 1000f, 22f),
                 "Simulated headset - Tab: VR menu   W/A/S/D + Enter: move and press in the menu   Esc: back   right mouse or T/G/Z/C: look   F1: "
                 + (showOverlayInSim ? "hide" : "show") + " the desktop buttons", s);
+        }
+
+        // ------------------------------------------------------------------ session changes (task F, Design Day)
+        //
+        // The runtime, not this app, decides when the session loses focus: headset lifted off (proximity sensor), the
+        // Quest / SteamVR dashboard opened, the Link cable or Wi-Fi hiccuping. While unfocused the runtime draws its own
+        // grey/white loading view, and it may recentre when the app comes back. Nothing here fades to white (the only
+        // fade in the app is the black "blink" on view jumps), so the "white flash" is the runtime's. What the app does:
+        //   - writes every change to the session log (and to the live recording, if one is open);
+        //   - keeps the data, the view number and every panel as they were (the data link runs in the background);
+        //   - when focus or the headset comes back, or the runtime recentres, it re-applies the selected viewpoint so
+        //     the spacecraft is straight ahead again.
+
+        readonly List<XRInputSubsystem> watchedInputs = new List<XRInputSubsystem>();
+        float nextWatch;
+        bool watchedOnce, lastFocused, lastPresent, lastDisplayRunning;
+        float reapplyAt = -1f;
+        VizController watchViz;
+        CameraRig watchRig;
+
+        /// <summary>Number of times the view was put back after a focus / presence / recentre change (for tests and the log).</summary>
+        public int ViewReapplied { get; private set; }
+
+        void OnTrackingOriginUpdated(XRInputSubsystem s)
+        {
+            Note("the runtime recentred the tracking origin (recenter event)");
+            reapplyAt = Time.unscaledTime + 0.3f;
+        }
+
+        void WatchSession()
+        {
+            // exact OpenXR states, when the EOSAT1 session state feature is enabled
+            (int oldState, int newState) change;
+            while (SessionStateFeature.Changes.TryDequeue(out change))
+            {
+                Note("OpenXR session " + SessionStateFeature.Name(change.oldState) + " -> " + SessionStateFeature.Name(change.newState));
+                if (change.newState == 5 && change.oldState < 5 && watchedOnce) reapplyAt = Time.unscaledTime + 0.3f;   // FOCUSED again
+            }
+
+            if (Time.unscaledTime >= nextWatch)
+            {
+                nextWatch = Time.unscaledTime + 0.25f;
+                bool focused = Application.isFocused;
+                bool present = true;
+                var hmds = new List<UnityEngine.XR.InputDevice>();
+                InputDevices.GetDevicesWithCharacteristics(InputDeviceCharacteristics.HeadMounted, hmds);
+                bool presence;
+                if (hmds.Count > 0 && hmds[0].TryGetFeatureValue(UnityEngine.XR.CommonUsages.userPresence, out presence)) present = presence;
+                bool running = false;
+                var displays = new List<XRDisplaySubsystem>();
+                SubsystemManager.GetSubsystems(displays);
+                foreach (XRDisplaySubsystem d in displays) running |= d.running;
+
+                if (watchedOnce)
+                {
+                    if (present != lastPresent) Note(present ? "headset put back on (proximity sensor)" : "headset taken off (proximity sensor): the runtime pauses the app");
+                    if (focused != lastFocused) Note(focused ? "app window focused again" : "app window lost focus (another window, the dashboard or the browser in front)");
+                    if (running != lastDisplayRunning) Note(running ? "XR display running again" : "XR display stopped by the runtime");
+                    if ((present && !lastPresent) || (running && !lastDisplayRunning)) reapplyAt = Time.unscaledTime + 0.5f;
+                }
+                watchedOnce = true;
+                lastFocused = focused;
+                lastPresent = present;
+                lastDisplayRunning = running;
+            }
+
+            if (reapplyAt > 0f && Time.unscaledTime >= reapplyAt)
+            {
+                reapplyAt = -1f;
+                if (watchRig == null) watchRig = FindAnyObjectByType<CameraRig>();
+                if (watchRig != null)
+                {
+                    watchRig.Recentre();       // same view as before, lined up with where the user now faces
+                    ViewReapplied++;
+                    Note("view re-applied: " + CameraRig.ViewNames[watchRig.CurrentIndex]);
+                }
+            }
+        }
+
+        void Note(string s)
+        {
+            if (watchViz == null) watchViz = FindAnyObjectByType<VizController>();
+            if (watchViz != null) watchViz.LogNote("XR: " + s);
+            else Debug.Log("EOSAT1 XR: " + s);
         }
 
         // ------------------------------------------------------------------ comfort fade
@@ -361,6 +451,7 @@ namespace EOSAT1
 
         void OnDestroy()
         {
+            foreach (XRInputSubsystem s in watchedInputs) if (s != null) s.trackingOriginUpdated -= OnTrackingOriginUpdated;
             if (Instance == this) Instance = null;
             XRGeneralSettings settings = XRGeneralSettings.Instance;
             XRManagerSettings manager = settings != null ? settings.Manager : null;

@@ -94,6 +94,7 @@ namespace EOSAT1.EditorTools
                     openxr.GetFeature<HPReverbG2ControllerProfile>(),
                     openxr.GetFeature<KHRSimpleControllerProfile>(),           // any runtime: the minimum profile
                     openxr.GetFeature<HandInteractionProfile>(),               // hand tracking (pinch = click)
+                    openxr.GetFeature<EOSAT1.SessionStateFeature>(),           // logs focus lost / regained, re-applies the view
                 };
                 foreach (OpenXRFeature f in profiles)
                 {

@@ -32,6 +32,7 @@ namespace EOSAT1
             if (viz == null) viz = FindAnyObjectByType<VizController>();
             if (viz == null) return;
             viz.FrameReceived += OnFrame;
+            viz.NoteLogged += OnNote;
             viz.SourceChanged += Close;
         }
 
@@ -41,8 +42,25 @@ namespace EOSAT1
             {
                 viz.FrameReceived -= OnFrame;
                 viz.SourceChanged -= Close;
+                viz.NoteLogged -= OnNote;
             }
             Close();
+        }
+
+        /// <summary>
+        /// Notes (menu opened, XR session changes, health events) go into the open recording as
+        /// {"type":"vr_event",...} lines. Readers skip unknown types (ICD), so replay is unaffected.
+        /// </summary>
+        void OnNote(string note)
+        {
+            if (writer == null) return;
+            try
+            {
+                string esc = note.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\n", " ");
+                writer.Write("{\"type\":\"vr_event\",\"utc\":\"" + DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture)
+                    + "\",\"note\":\"" + esc + "\"}\n");
+            }
+            catch (Exception) { }
         }
 
         void OnFrame(StateFrame f)
