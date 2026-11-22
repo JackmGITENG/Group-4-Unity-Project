@@ -23,6 +23,28 @@ namespace EOSAT1.EditorTools
     /// </summary>
     public static class Eosat1XrSetup
     {
+        /// <summary>
+        /// Fallback if a headset test shows the Meta runtime misbehaving with the extra profiles enabled (Unity forum
+        /// reports of "failed to suggest bindings" with Vive / Index on the Oculus runtime; normally only logged): keep
+        /// Oculus Touch, Quest Touch Plus / Pro and the session-state log, switch the other controller profiles off.
+        /// Rebuild afterwards. EOSAT1 > Project > Configure XR turns them all on again.
+        /// </summary>
+        [MenuItem("EOSAT1/Project/Fallback: Quest-only controller profiles")]
+        public static void QuestOnlyProfiles()
+        {
+            OpenXRSettings openxr = OpenXRSettings.GetSettingsForBuildTargetGroup(BuildTargetGroup.Standalone);
+            if (openxr == null) { Debug.LogError("EOSAT1 XR setup: no OpenXR settings for the Windows target."); return; }
+            OpenXRFeature[] off =
+            {
+                openxr.GetFeature<ValveIndexControllerProfile>(), openxr.GetFeature<HTCViveControllerProfile>(),
+                openxr.GetFeature<MicrosoftMotionControllerProfile>(), openxr.GetFeature<HPReverbG2ControllerProfile>(),
+                openxr.GetFeature<KHRSimpleControllerProfile>(), openxr.GetFeature<HandInteractionProfile>(),
+            };
+            foreach (OpenXRFeature f in off) if (f != null && f.enabled) { f.enabled = false; EditorUtility.SetDirty(f); }
+            AssetDatabase.SaveAssets();
+            Debug.Log("EOSAT1 XR setup: Quest-only controller profiles (Oculus Touch, Touch Plus, Touch Pro). Rebuild the app.");
+        }
+
         const string OpenXrLoaderType = "UnityEngine.XR.OpenXR.OpenXRLoader";
         const string GeneralSettingsPath = "Assets/XR/XRGeneralSettingsPerBuildTarget.asset";
 
