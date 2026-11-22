@@ -267,7 +267,7 @@ namespace EOSAT1
                 {
                     Loc.SetFrench(fr);
                     foreach (StateFrame g in frames)
-                        if (g.MetS >= 2200 && g.MetS <= 2600) viz.ApplyFrame(g, FrameBuffer.ToPose(g));
+                        if (g.MetS >= 1900 && g.MetS <= 2600) viz.ApplyFrame(g, FrameBuffer.ToPose(g));
                     string layoutWhy;
                     bool clean = ui.Status.LayoutIsClean(out layoutWhy);
                     panelOk &= clean;

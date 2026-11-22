@@ -13,7 +13,7 @@ namespace EOSAT1
     /// Unattended runs of the LP tests and of the panel screenshots (Design Day tasks E and J), so a full pass can be
     /// repeated after every change without anyone pressing buttons:
     ///
-    ///   build:   EOSAT1.exe -simvr -lpall -lpquit       all LP tests 1-19 (Test 8 trials done automatically), one report
+    ///   build:   EOSAT1.exe -simvr -lpall -lpquit       all LP tests 1-20 (Test 8 trials done automatically), one report
     ///            EOSAT1.exe -simvr -shots -lpquit       PNG of every panel in English and French, plus three full views
     ///   Editor:  EOSAT1 > Tests > Run ALL LP tests unattended (simulated headset), or the batch entry points in
     ///            Eosat1Automation (the Editor sets the EditorPrefs key below before entering Play mode).
@@ -91,7 +91,7 @@ namespace EOSAT1
             AutoRunning = true;
             yield return WaitForInterface();
             var all = new StringBuilder();
-            all.Append(Header("all LP tests 1-19"));
+            all.Append(Header("all LP tests 1-20"));
 
             // 1, 2, 9, 3, 4, 5, 6, 10, 7 (offline)
             RunAllOffline();
@@ -101,7 +101,7 @@ namespace EOSAT1
             yield return AutoTest8(all);
             all.AppendLine("------------------------------------------------------------");
 
-            // 11-19 (16 switches to the sample file by itself; 17 runs its own TCP and WebSocket feeds)
+            // 11-20 (16 switches to the sample file by itself; 17 runs its own TCP and WebSocket feeds)
             RunExtended();
             yield return null;
             while (ExtendedRunning) yield return null;
@@ -190,7 +190,7 @@ namespace EOSAT1
                 StateFrame last = null;
                 if (frames5Cache != null)
                     foreach (StateFrame g in frames5Cache)
-                        if (g.MetS >= 2200 && g.MetS <= 2600) { viz.ApplyFrame(g, FrameBuffer.ToPose(g)); last = g; }
+                        if (g.MetS >= 1900 && g.MetS <= 2600) { viz.ApplyFrame(g, FrameBuffer.ToPose(g)); last = g; }
                 if (last != null) viz.FreezeAt(last);
                 yield return new WaitForSecondsRealtime(1.0f);
 
