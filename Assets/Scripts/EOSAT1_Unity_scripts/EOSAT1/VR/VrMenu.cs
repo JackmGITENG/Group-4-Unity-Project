@@ -155,6 +155,16 @@ namespace EOSAT1
             return b;
         }
 
+        /// <summary>Long, changing texts (lists, link messages, French): shrink to fit the box instead of running off it.</summary>
+        static void AutoSize(TextMeshProUGUI t, float min, float max)
+        {
+            t.enableAutoSizing = true;
+            t.fontSizeMin = min;
+            t.fontSizeMax = max;
+            t.overflowMode = TextOverflowModes.Ellipsis;
+            t.lineSpacing = 6f;
+        }
+
         TextMeshProUGUI Txt(RectTransform parent, float x, float y, float w, float h, string key, float size, Color color,
             TextAlignmentOptions align = TextAlignmentOptions.Left, bool bold = false)
         {
@@ -361,6 +371,7 @@ namespace EOSAT1
 
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            AutoSize(info, 20f, VrUi.SmallText);
 
             refreshers.Add(() =>
             {
@@ -475,7 +486,8 @@ namespace EOSAT1
                 linkMessage = Loc.T("dl_frame_note");
             }, VrUi.SmallText);
             Btn(p, 0, 368f, leftW, 88f, "dl_connect", Connect);
-            TextMeshProUGUI msg = Txt(p, 0, 462f, leftW, PageH - 462f - VrUi.ButtonHeight - 4f, null, 24f, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            TextMeshProUGUI msg = Txt(p, 0, 462f, leftW, PageH - 462f - VrUi.ButtonHeight - 4f, null, 26f, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            AutoSize(msg, 20f, 26f);
             Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
 
             // number pad: big keys, no keyboard needed in the headset (TCP address and port only)
@@ -556,7 +568,8 @@ namespace EOSAT1
 
             y += VrUi.ButtonHeight + VrUi.Gap;
             float listH = PageH - y - VrUi.ButtonHeight - VrUi.Gap;
-            TextMeshProUGUI list = Txt(p, 0, y, PageW, listH, null, 24f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            TextMeshProUGUI list = Txt(p, 0, y, PageW, listH, null, 26f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            AutoSize(list, 20f, 26f);
             Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => { armedRequest = null; Show(Page.Info); });
             // withdraw our newest PENDING request, and ask the server for the state of ours (ICD 7a; the stub rejects both)
             VrButton withdraw = Btn(p, 240f + VrUi.Gap, PageH - VrUi.ButtonHeight, 360f, VrUi.ButtonHeight, "rq_withdraw", WithdrawNewest);

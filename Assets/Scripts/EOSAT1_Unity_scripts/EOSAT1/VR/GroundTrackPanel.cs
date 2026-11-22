@@ -55,6 +55,9 @@ namespace EOSAT1
             p.canvas = c;
             p.LastMessage = "";
             p.title = VrUi.Text(c.transform, 24, 14, Width - 300, 56, "", VrUi.TitleText, TextAlignmentOptions.Left, VrUi.TextColor, true);
+            p.title.enableAutoSizing = true;
+            p.title.fontSizeMin = 28f;
+            p.title.fontSizeMax = VrUi.TitleText;
             p.openButton = VrUi.Button(c.transform, Width - 24 - 260, 14, 260, 64, "", () => p.OpenInBrowser(), VrUi.SmallText);
             p.text = VrUi.Text(c.transform, 24, 78, Width - 48, 54, "", 22f, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
 
@@ -88,8 +91,11 @@ namespace EOSAT1
             bool snap = AppSettings.Current.groundTrackSnapshot;
             pictureBox.enabled = snap;
             if (!snap) picture.enabled = false;
-            VrUi.Place(text.rectTransform, 24, 78, Width - 48, snap ? PicY - 82 : Height - 100);
-            text.fontSize = snap ? 22f : VrUi.SmallText;
+            VrUi.Place(text.rectTransform, 24, 82, Width - 48, snap ? PicY - 86 : Height - 100);
+            text.enableAutoSizing = true;           // the URL line and the French note must fit above the picture
+            text.fontSizeMin = 20f;
+            text.fontSizeMax = snap ? 26f : VrUi.SmallText;
+            text.lineSpacing = 6f;
             title.text = Loc.T("show_track");
             openButton.Label = Loc.T("track_open");
             openButton.SetDisabled(url.Length == 0);

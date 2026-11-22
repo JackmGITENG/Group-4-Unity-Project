@@ -10,33 +10,44 @@ namespace EOSAT1
     /// The essential status, readable in the headset (G7). Everything shown comes straight from the ICD fields of
     /// the frame that is on screen; nothing is worked out from the 3-D scene:
     ///
-    ///   over the Earth      orbit.lat_deg, orbit.lon_deg, orbit.alt_km
     ///   sunlight            sun.in_eclipse, sun.sun_fraction
     ///   solar wings         deploy.wing_py / wing_my: fraction as "% deployed" (each wing), with a bar
     ///   antenna             deploy.antenna.state: DEPLOYED / NOT DEPLOYED / JAMMED
     ///   attitude mode       attitude.aocs_mode (and attitude.pointing)
     ///   mission mode        mission.sc_mode (and mission.phase)
+    ///   over the Earth      orbit.lat_deg, orbit.lon_deg, orbit.alt_km
     ///   solar power         power.generated_w, power.wings.wing_py/wing_my.power_w, power.battery.soc_pct
     ///                       (ICD issue 2 channel 2, section 5a; only when the power channel or a power file is used)
     ///
     /// A field that the data does not carry is shown as "not in the data", never guessed.
-    /// The data warning (late, lost or unreadable data) and the JAMMED warning appear at the top of this panel,
-    /// and stay in view even when the panel itself is hidden (VrInterface keeps the warning strip up).
+    /// The data warning (late, lost or unreadable data) and the JAMMED warning appear at the top of this panel.
+    ///
+    /// Layout (Design Day pass, 22 Nov 2026): each row is a small label ABOVE its value, both using the full panel
+    /// width, and the rows are stacked by the measured height of their text. A long French value ("EN ÉCLIPSE
+    /// depuis 12:34", a mission phase name) therefore wraps onto a second line and pushes the next row down instead
+    /// of running into it. The panel grows if the text needs it; values shrink a little (auto-size, 28-34 px) only
+    /// for a single word too long for the line. Order: sunlight first, then wings, antenna, modes, position, power.
     /// </summary>
     public class StatusPanel : MonoBehaviour
     {
         public const float Width = 620f, Height = 864f;
         const int Rows = 8;
+        const float Side = 24f, TitleH = 78f, RowGap = 16f, LabelGap = 2f;
+        const float WingTextW = 300f, BarX = Side + 316f, BarWidth = 250f, BarH = 16f;
+
+        /// <summary>Order on screen (row numbers as in ValueText): sunlight, wing, wing, antenna, attitude, mission, position, power.</summary>
+        static readonly int[] DisplayOrder = { 1, 2, 3, 4, 5, 6, 0, 7 };
 
         VizController viz;
         Canvas canvas;
+        RectTransform background;
         Image warnBox;
         TextMeshProUGUI warnText, title;
         readonly TextMeshProUGUI[] names = new TextMeshProUGUI[Rows];
         readonly TextMeshProUGUI[] values = new TextMeshProUGUI[Rows];
-        Image barA, barB;
+        Image barBackA, barBackB, barA, barB;
         RectTransform body;
-        const float BarWidth = 250f;
+        float warnHeight;
 
         // time spent in eclipse (N3): counted in simulator time from the moment the display saw it begin
         bool wasEclipse;
@@ -47,6 +58,32 @@ namespace EOSAT1
         public string ValueText(int row) { return values[row] != null ? values[row].text : ""; }
         public string WarningText { get { return warnBox != null && warnBox.gameObject.activeSelf ? warnText.text : ""; } }
         public Canvas Canvas { get { return canvas; } }
+        /// <summary>Panel height after the last layout, in panel pixels (for tests and screenshots).</summary>
+        public float CurrentHeight { get; private set; }
+
+        /// <summary>
+        /// Tests: true when no two rows overlap and every text fits inside its row (checked on the layout as drawn).
+        /// 'detail' names the first problem.
+        /// </summary>
+        public bool LayoutIsClean(out string detail)
+        {
+            Layout();
+            float lastBottom = -1f;
+            for (int k = 0; k < DisplayOrder.Length; k++)
+            {
+                int i = DisplayOrder[k];
+                float top = -names[i].rectTransform.anchoredPosition.y;
+                float labelBottom = top + names[i].preferredHeight;
+                float valueTop = -values[i].rectTransform.anchoredPosition.y;
+                float valueBottom = valueTop + values[i].preferredHeight;
+                if (top < lastBottom - 0.5f) { detail = "row '" + names[i].text + "' starts inside the row above it"; return false; }
+                if (valueTop < labelBottom - 0.5f) { detail = "value of '" + names[i].text + "' overlaps its label"; return false; }
+                if (values[i].isTextOverflowing) { detail = "value of '" + names[i].text + "' overflows"; return false; }
+                lastBottom = valueBottom;
+            }
+            detail = "";
+            return true;
+        }
 
         public static StatusPanel Create(VizController viz, Camera eventCamera)
         {
@@ -61,25 +98,32 @@ namespace EOSAT1
         void Build()
         {
             Transform t = canvas.transform;
-            title = VrUi.Text(t, 24, 14, Width - 48, 56, "", VrUi.TitleText, TextAlignmentOptions.Left, VrUi.TextColor, true);
+            Transform bg = t.Find("Background");
+            background = bg != null ? (RectTransform)bg : null;
+            title = VrUi.Text(t, Side, 14, Width - 2 * Side, 56, "", VrUi.TitleText, TextAlignmentOptions.Left, VrUi.TextColor, true);
 
-            warnBox = VrUi.Box(t, 16, 78, Width - 32, 118, VrUi.WarnPanelColor);
-            warnText = VrUi.Text(warnBox.transform, 14, 6, Width - 60, 106, "", VrUi.SmallText, TextAlignmentOptions.Left, VrUi.WarnTextColor, true);
+            warnBox = VrUi.Box(t, 16, TitleH, Width - 32, 118, VrUi.WarnPanelColor);
+            warnText = VrUi.Text(warnBox.transform, 14, 8, Width - 60, 106, "", VrUi.SmallText, TextAlignmentOptions.TopLeft, VrUi.WarnTextColor, true);
+            warnText.lineSpacing = 4f;
+            warnBox.gameObject.SetActive(false);
 
-            body = VrUi.Group(t, "Rows", 0, 78, Width, Height - 78);
-            float y = 0f;
+            body = VrUi.Group(t, "Rows", 0, TitleH, Width, Height - TitleH);
             for (int i = 0; i < Rows; i++)
             {
-                float h = i == 6 ? 130f : (i == 0 || i == 7 ? 96f : 78f);   // mission mode + phase can wrap to 3 lines
-                names[i] = VrUi.Text(body, 24, y, 250, h, "", VrUi.SmallText, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
-                values[i] = VrUi.Text(body, 280, y, Width - 304, h, "", VrUi.BodyText, TextAlignmentOptions.TopLeft, VrUi.TextColor, true);
-                if (i == 2 || i == 3)
+                names[i] = VrUi.Text(body, Side, 0, Width - 2 * Side, 34, "", VrUi.SmallText, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
+                names[i].lineSpacing = 2f;
+                bool wing = i == 2 || i == 3;
+                values[i] = VrUi.Text(body, Side, 0, wing ? WingTextW : Width - 2 * Side, 40, "", VrUi.BodyText, TextAlignmentOptions.TopLeft, VrUi.TextColor, true);
+                values[i].lineSpacing = 6f;
+                values[i].enableAutoSizing = true;          // only kicks in for one word longer than the line
+                values[i].fontSizeMin = 28f;
+                values[i].fontSizeMax = VrUi.BodyText;
+                if (wing)
                 {
-                    VrUi.Box(body, 280, y + 46, BarWidth, 14, VrUi.ButtonColor);
-                    Image bar = VrUi.Box(body, 280, y + 46, 1, 14, VrUi.GoodTextColor);
-                    if (i == 2) barA = bar; else barB = bar;
+                    Image back = VrUi.Box(body, BarX, 0, BarWidth, BarH, VrUi.ButtonColor);
+                    Image bar = VrUi.Box(body, BarX, 0, 1, BarH, VrUi.GoodTextColor);
+                    if (i == 2) { barBackA = back; barA = bar; } else { barBackB = back; barB = bar; }
                 }
-                y += h + 6f;
             }
 
             Relabel();
@@ -105,7 +149,61 @@ namespace EOSAT1
             names[6].text = Loc.T("st_mission");
             names[7].text = Loc.T("st_power");
             shownSeq = long.MinValue;   // rebuild the value texts in the new language
+            Layout();
         }
+
+        // ------------------------------------------------------------------ layout
+
+        /// <summary>Stacks the rows by the height their text needs, then sizes the panel to fit.</summary>
+        void Layout()
+        {
+            if (body == null) return;
+            float y = 0f;
+            for (int k = 0; k < DisplayOrder.Length; k++)
+            {
+                int i = DisplayOrder[k];
+                TextMeshProUGUI n = names[i], v = values[i];
+                float labelH = Mathf.Ceil(n.GetPreferredValues(n.text, n.rectTransform.sizeDelta.x, 0f).y);
+                Place(n, y, labelH);
+                float vy = y + labelH + LabelGap;
+                float valueH = Mathf.Ceil(v.GetPreferredValues(string.IsNullOrEmpty(v.text) ? " " : v.text, v.rectTransform.sizeDelta.x, 0f).y);
+                Place(v, vy, valueH);
+                if (i == 2 || i == 3)
+                {
+                    // the bar sits on the value's first line, to the right of the text
+                    float barY = vy + Mathf.Max(0f, (VrUi.BodyText * 1.2f - BarH) * 0.5f);
+                    PlaceBox(i == 2 ? barBackA : barBackB, BarX, barY, BarWidth);
+                    PlaceBox(i == 2 ? barA : barB, BarX, barY, (i == 2 ? barA : barB).rectTransform.sizeDelta.x);
+                }
+                y = vy + valueH + RowGap;
+            }
+
+            float top = TitleH + (warnBox.gameObject.activeSelf ? warnHeight + 8f : 0f);
+            body.anchoredPosition = new Vector2(0f, -top);
+            float h = Mathf.Max(Height, top + y + 8f);
+            if (Mathf.Abs(h - CurrentHeight) > 0.5f)
+            {
+                CurrentHeight = h;
+                ((RectTransform)canvas.transform).sizeDelta = new Vector2(Width, h);
+                if (background != null) background.sizeDelta = new Vector2(Width, h);
+            }
+        }
+
+        static void Place(TextMeshProUGUI t, float y, float h)
+        {
+            RectTransform r = t.rectTransform;
+            r.anchoredPosition = new Vector2(r.anchoredPosition.x, -y);
+            r.sizeDelta = new Vector2(r.sizeDelta.x, Mathf.Max(h, 1f));
+        }
+
+        static void PlaceBox(Image b, float x, float y, float w)
+        {
+            RectTransform r = b.rectTransform;
+            r.anchoredPosition = new Vector2(x, -y);
+            r.sizeDelta = new Vector2(w, BarH);
+        }
+
+        // ------------------------------------------------------------------ values
 
         long shownSeq = long.MinValue;
         DateTime shownSim;
@@ -164,10 +262,10 @@ namespace EOSAT1
             PowerData pw = viz.PowerFor(f);
             values[2].text = WingText(f.WingPy);
             values[3].text = WingText(f.WingMy);
-            // the power of each wing goes under its name (left column), so it never covers the deployment bar
+            // the power of each wing goes on its label line, so it never covers the deployment bar
             // rows 2 / 3 are always the data's wing_py / wing_my; only the side named follows the axis names shown
-            names[2].text = Loc.T("st_wing", AxisConvention.WingLabel(true)) + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingPyW) : "");
-            names[3].text = Loc.T("st_wing", AxisConvention.WingLabel(false)) + (pw != null && pw.HasWings ? "\n" + Loc.T("st_wing_power", pw.WingMyW) : "");
+            names[2].text = Loc.T("st_wing", AxisConvention.WingLabel(true)) + (pw != null && pw.HasWings ? "   " + Loc.T("st_wing_power", pw.WingPyW) : "");
+            names[3].text = Loc.T("st_wing", AxisConvention.WingLabel(false)) + (pw != null && pw.HasWings ? "   " + Loc.T("st_wing_power", pw.WingMyW) : "");
             SetBar(barA, f.WingPy);
             SetBar(barB, f.WingMy);
 
@@ -182,12 +280,14 @@ namespace EOSAT1
 
             values[5].text = string.IsNullOrEmpty(f.AocsMode) ? Loc.T("st_not_sent")
                 : f.AocsMode + (string.IsNullOrEmpty(f.Pointing) ? "" : "  (" + f.Pointing + ")");
+            // a phase name such as SEPARATION_TIMER has no spaces: break after underscores so it wraps cleanly
             values[6].text = string.IsNullOrEmpty(f.ScMode) ? Loc.T("st_not_sent")
-                : f.ScMode + (string.IsNullOrEmpty(f.Phase) ? "" : "  (" + f.Phase + ")");
+                : f.ScMode + (string.IsNullOrEmpty(f.Phase) ? "" : "  (" + f.Phase.Replace("_", "_​") + ")");
 
             // channel 2 is optional (client, 18 Nov 2026): "off" is a normal state, not missing data
             values[7].text = pw == null ? (f.Power == null && !viz.PowerOn ? Loc.T("st_power_off") : Loc.T("st_not_sent"))
                 : Loc.T("st_power_val", pw.GeneratedW, pw.ConsumedW) + (pw.HasBattery ? Loc.T("st_battery", pw.BatterySocPct) : "");
+            Layout();
         }
 
         static string WingText(DeployInfo d)
@@ -200,7 +300,7 @@ namespace EOSAT1
         static void SetBar(Image bar, DeployInfo d)
         {
             float k = d.State == DeployState.Unknown ? 0f : Mathf.Clamp01(d.Fraction);
-            bar.rectTransform.sizeDelta = new Vector2(Mathf.Max(1f, BarWidth * k), 14f);
+            bar.rectTransform.sizeDelta = new Vector2(Mathf.Max(1f, BarWidth * k), BarH);
             bar.color = k >= 0.999f ? VrUi.GoodTextColor : VrUi.WarnTextColor;
         }
 
@@ -230,10 +330,18 @@ namespace EOSAT1
             bool show = w.Length > 0;
             warnBox.gameObject.SetActive(show);
             warnText.text = w;
-            body.anchoredPosition = new Vector2(0f, show ? -(78f + 126f) : -78f);   // rows move down to make room
+            if (show)
+            {
+                // the strip is as tall as its text (French warnings run to three lines)
+                float th = Mathf.Ceil(warnText.GetPreferredValues(w, Width - 60f, 0f).y);
+                warnHeight = th + 16f;
+                warnText.rectTransform.sizeDelta = new Vector2(Width - 60f, th + 4f);
+                warnBox.rectTransform.sizeDelta = new Vector2(Width - 32f, warnHeight);
+            }
 
             if (viz.CurrentFrame == null)
-                for (int i = 0; i < values.Length; i++) values[i].text = i == 0 ? Loc.T("st_no_data") : "";
+                for (int i = 0; i < values.Length; i++) values[i].text = i == 1 ? Loc.T("st_no_data") : "";
+            Layout();
         }
     }
 }

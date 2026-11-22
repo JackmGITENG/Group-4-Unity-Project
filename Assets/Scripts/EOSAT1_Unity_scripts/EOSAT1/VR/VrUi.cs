@@ -128,6 +128,7 @@ namespace EOSAT1
             t.raycastTarget = false;
             t.textWrappingMode = TextWrappingModes.Normal;
             t.overflowMode = TextOverflowModes.Overflow;
+            t.lineSpacing = 4f;             // a little air between wrapped lines (Design Day readability pass)
             Place((RectTransform)go.transform, x, y, w, h);
             return t;
         }

@@ -259,6 +259,22 @@ namespace EOSAT1
                 j.Seq -= 100000;
                 panelOk &= jamOk;
                 sb.AppendLine("  panel with a JAMMED antenna: \"" + Loc.T("st_ant_jam") + "\" shown  " + (jamOk ? "ok" : "DIFFERS"));
+
+                // layout (Design Day, 22 Nov 2026): the longest texts in both languages must not run into the next row.
+                // Eclipse seen from its start ("EN ÉCLIPSE depuis m:ss"), a long phase name, power on the wing labels.
+                bool frenchBefore = Loc.French;
+                foreach (bool fr in new[] { false, true })
+                {
+                    Loc.SetFrench(fr);
+                    foreach (StateFrame g in frames)
+                        if (g.MetS >= 2200 && g.MetS <= 2600) viz.ApplyFrame(g, FrameBuffer.ToPose(g));
+                    string layoutWhy;
+                    bool clean = ui.Status.LayoutIsClean(out layoutWhy);
+                    panelOk &= clean;
+                    sb.AppendLine(F("  layout in {0}: sunlight \"{1}\", rows stacked without overlap, panel {2:0} px tall  {3}",
+                        fr ? "French" : "English", ui.Status.ValueText(1), ui.Status.CurrentHeight, clean ? "ok" : "OVERLAP: " + layoutWhy));
+                }
+                Loc.SetFrench(frenchBefore);
             }
             sb.AppendLine("  criterion: 0 rows differ, wire example ok, panel texts ok  ->  " + Verdict(bad == 0 && wire && panelOk));
             report = sb.ToString();
