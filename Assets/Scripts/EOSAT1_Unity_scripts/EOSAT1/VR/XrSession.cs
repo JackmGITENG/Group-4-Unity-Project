@@ -309,6 +309,13 @@ namespace EOSAT1
             LeftHand.rotation = Head.rotation;
         }
 
+        /// <summary>Simulated headset only: turn the head to this yaw / pitch (degrees). Used by the screenshot run.</summary>
+        public void SetSimulatedLook(float yawDeg, float pitchDeg)
+        {
+            simYaw = yawDeg;
+            simPitch = Mathf.Clamp(pitchDeg, -85f, 85f);
+        }
+
         void OnGUI()
         {
             if (CurrentMode != Mode.SimulatedHeadset) return;

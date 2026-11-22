@@ -109,7 +109,10 @@ namespace EOSAT1
             Debug.Log("EOSAT1 recorder: saved " + FramesWritten + " frames to " + CurrentFile);
         }
 
-        /// <summary>Recorded sessions, newest first (full paths).</summary>
+        /// <summary>
+        /// Recorded sessions, newest first (full paths). Files named demo_*.ndjson (the Design Day offline backup
+        /// shipped with the build) always come first, so a long day of new recordings never pushes them off the page.
+        /// </summary>
         public static List<string> ListRecordings()
         {
             var list = new List<string>();
@@ -118,6 +121,13 @@ namespace EOSAT1
                 list.AddRange(Directory.GetFiles(AppInfo.LogFolder, "*.ndjson"));
                 list.Sort(StringComparer.OrdinalIgnoreCase);
                 list.Reverse();
+                list.Sort((x, y) =>
+                {
+                    bool dx = Path.GetFileName(x).StartsWith("demo_", StringComparison.OrdinalIgnoreCase);
+                    bool dy = Path.GetFileName(y).StartsWith("demo_", StringComparison.OrdinalIgnoreCase);
+                    if (dx != dy) return dx ? -1 : 1;
+                    return -string.Compare(x, y, StringComparison.OrdinalIgnoreCase);
+                });
             }
             catch (Exception) { }
             return list;
