@@ -564,11 +564,14 @@ namespace EOSAT1
         /// A stream read with the wrong body frame looks fine except that, when the data says NADIR, the camera face
         /// points at the sky (about 180 deg from the Earth). Flag it after 10 s so it can be fixed on the Data link page
         /// (body frame nadir / zenith). Only live data is checked; the sample files are known to be +Z nadir.
+        /// Only checked in AOCS NOMINAL (Design Day): during DETUMBLE the camera face can point anywhere.
         /// </summary>
         void CheckFrameFlip(StateFrame f)
         {
             bool liveData = source is TcpFrameSource || source is WsFrameSource;
-            bool flippedNow = liveData && frozen == null && f.Pointing == "NADIR" && nadirErrorDeg > 150f;
+            // only once the attitude control is NOMINAL: in DETUMBLE / SAFE the data may still say NADIR (the target)
+            // while the spacecraft tumbles, which is not a frame problem (seen 18-20 Nov 2026)
+            bool flippedNow = liveData && frozen == null && f.Pointing == "NADIR" && f.AocsMode == "NOMINAL" && nadirErrorDeg > 150f;
             double now = Clock.Now();
             if (!flippedNow) { flippedSince = -1; FrameLooksFlipped = false; return; }
             if (flippedSince < 0) flippedSince = now;

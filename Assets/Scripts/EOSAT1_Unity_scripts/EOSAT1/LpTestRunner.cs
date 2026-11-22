@@ -307,9 +307,17 @@ namespace EOSAT1
             Renderer biggest = null;
             float biggestVolume = -1f;
             var partLines = new List<KeyValuePair<float, string>>();
+            string closestName = null;
+            Vector3 closestSize = Vector3.zero;
+            double closestErr = double.MaxValue;
             foreach (Renderer pr in parts)
             {
                 Vector3 ps = pr.bounds.size / scale;
+                double[] d = { ps.x, ps.y, ps.z }; Array.Sort(d);
+                double[] icd = { 0.100, 0.226, 0.366 };
+                double e = 0;
+                for (int k = 0; k < 3; k++) e = Math.Max(e, Math.Abs(d[k] - icd[k]) / icd[k]);
+                if (e < closestErr) { closestErr = e; closestName = pr.name; closestSize = ps; }
                 float vol = ps.x * ps.y * ps.z;
                 partLines.Add(new KeyValuePair<float, string>(vol, F("    {0}: {1:0.000} x {2:0.000} x {3:0.000} m", pr.name, ps.x, ps.y, ps.z)));
                 if (vol > biggestVolume) { biggestVolume = vol; biggest = pr; }
@@ -364,6 +372,9 @@ namespace EOSAT1
                 sb.AppendLine("  note: the 0.10 m and 0.23 m sides lie on different axes than the ICD labels (X = 0.100 flight, Y = 0.226 wing axis). If the lens faces the Earth at nadir the camera axis is right; the client confirmed on 18 Nov 2026 that the panels deploy along +/-Y and X is the line of flight.");
             if (!wholeSame)
                 sb.AppendLine("  note: the whole Base variant is bigger than the bus, so something besides the body is in it (an antenna rod?). Re-export Base without it if it should be body-only.");
+            if (closestName != null)
+                sb.AppendLine(F("  information: the part closest to the ICD bus is {0}: {1:0.000} x {2:0.000} x {3:0.000} m, largest difference {4:0.0} % (the verdict above still uses the biggest part)",
+                    closestName, closestSize.x, closestSize.y, closestSize.z, closestErr * 100));
             report = sb.ToString();
         }
 

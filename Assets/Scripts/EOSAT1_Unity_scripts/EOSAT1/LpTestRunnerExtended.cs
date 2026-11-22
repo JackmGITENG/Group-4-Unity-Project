@@ -550,11 +550,30 @@ namespace EOSAT1
             var sb = new StringBuilder();
             sb.AppendLine("LP2  TEST 16 - time controls on a recorded file (G8; DC11)");
             PlaybackController pb = FindAnyObjectByType<PlaybackController>();
-            if (viz == null || pb == null || !(viz.Source is CsvFrameSource))
+            if (viz == null || pb == null)
             {
-                sb.AppendLine("  SKIPPED: needs the PlaybackController and Source Kind = CsvFile.");
+                sb.AppendLine("  SKIPPED: needs the VizController and the PlaybackController.");
                 outText.Append(sb);
                 yield break;
+            }
+            // Design Day: the build normally runs on the cloud WebSocket. Switch to the sample file for this test and
+            // put the configured source back afterwards (see the end of the routine), so Test 16 runs in any build.
+            VizController.SourceKind kindBefore = viz.sourceKind;
+            bool switched = !(viz.Source is CsvFrameSource);
+            if (switched)
+            {
+                viz.sourceKind = VizController.SourceKind.CsvFile;
+                IFrameSource csvSrc = viz.MakeConfiguredSource();
+                if (csvSrc == null)
+                {
+                    viz.sourceKind = kindBefore;
+                    sb.AppendLine("  SKIPPED: the sample file is not assigned in the scene, so the data source could not be switched to it.");
+                    outText.Append(sb);
+                    yield break;
+                }
+                viz.UseSource(csvSrc);
+                sb.AppendLine("  data source was " + kindBefore + ": switched to the sample file for this test, restored afterwards");
+                yield return new WaitForSecondsRealtime(1.5f);
             }
             viz.Unfreeze();
             int ok = 0, total = 0;
@@ -611,6 +630,13 @@ namespace EOSAT1
             check("no data warning at any time during the test", viz.HealthTransitions.Count == transitions);
             sb.AppendLine(F("  criterion: every control does what it says, and a user pause never raises the data warning  ->  {0} of {1}  {2}", ok, total, Verdict(ok == total)));
             sb.AppendLine("  (Test 8 still checks the other half: when the feed really stops, the warning must appear.)");
+            if (switched)
+            {
+                viz.sourceKind = kindBefore;
+                IFrameSource back = viz.MakeConfiguredSource();
+                if (back != null) viz.UseSource(back);
+                sb.AppendLine("  data source restored: " + (viz.Source != null ? viz.Source.Description : kindBefore.ToString()));
+            }
             outText.Append(sb);
         }
 
