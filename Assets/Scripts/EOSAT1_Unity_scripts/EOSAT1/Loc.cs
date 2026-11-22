@@ -175,7 +175,9 @@ namespace EOSAT1
             { "warn_jam",    new[] { "ANTENNA JAMMED", "ANTENNE BLOQUÉE" } },
 
             // ---- plot
-            { "plot_title",  new[] { "Spin rate (deg/s)", "Vitesse de rotation (deg/s)" } },
+            { "plot_title",  new[] { "Spin rate (angular rate, deg/s)", "Vitesse de rotation (vitesse angulaire, deg/s)" } },
+            { "plot_waiting", new[] { "No data yet: connect a source\n(Menu > Info > Data link)", "Pas encore de données : connectez une source\n(Menu > Info > Lien de données)" } },
+            { "plot_units",  new[] { "body rates from the data, deg/s", "vitesses du satellite selon les données, deg/s" } },
             { "plot_about",  new[] { "about {0}", "autour de {0}" } },
             { "plot_total",  new[] { "total", "total" } },
             { "plot_window", new[] { "last {0:0} s of data", "{0:0} dernières secondes" } },

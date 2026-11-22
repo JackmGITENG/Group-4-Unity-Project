@@ -298,6 +298,9 @@ namespace EOSAT1
             int checkedRows = 0, bad = 0;
             double worst = 0;
             Vector3 holdShown = Vector3.zero, holdIcd = Vector3.zero;
+            // auto-scale (Design Day): the Y axis as drawn at two moments, nadir hold and detumble
+            float[] scale = new float[8];
+            bool haveHoldScale = false, haveSpinScale = false;
             for (int i = 0; i < n; i++)
             {
                 StateFrame f = frames[i];
@@ -309,7 +312,19 @@ namespace EOSAT1
                 worst = Math.Max(worst, d);
                 checkedRows++;
                 if (d > 1e-5) bad++;
-                if (Math.Abs(f.MetS - 1700) < 2.6) { holdShown = ui.Plot.LatestShownRate; holdIcd = ui.Plot.LatestIcdRate; }
+                if (Math.Abs(f.MetS - 1700) < 2.6)
+                {
+                    holdShown = ui.Plot.LatestShownRate; holdIcd = ui.Plot.LatestIcdRate;
+                    ui.Plot.RedrawNow();
+                    scale[0] = ui.Plot.ScaleMin; scale[1] = ui.Plot.ScaleMax; scale[2] = ui.Plot.DataMin; scale[3] = ui.Plot.DataMax;
+                    haveHoldScale = true;
+                }
+                if (Math.Abs(f.MetS - 200) < 2.6)
+                {
+                    ui.Plot.RedrawNow();
+                    scale[4] = ui.Plot.ScaleMin; scale[5] = ui.Plot.ScaleMax; scale[6] = ui.Plot.DataMin; scale[7] = ui.Plot.DataMax;
+                    haveSpinScale = true;
+                }
             }
             AxisConvention.Arrow[] a = AxisConvention.BodyArrows;
             bool hold = Math.Abs(holdIcd.y + 0.0635f) < 1e-4f && Math.Abs(holdIcd.x) < 1e-4f && Math.Abs(holdIcd.z) < 1e-4f;
@@ -323,7 +338,25 @@ namespace EOSAT1
             sb.AppendLine(F("  the same moment as labelled on the plot ({0}): about {1} {2:+0.0000;-0.0000}, about {3} {4:+0.0000;-0.0000}, about {5} {6:+0.0000;-0.0000}",
                 AxisConvention.Name, a[0].Label, holdShown.x, a[1].Label, holdShown.y, a[2].Label, holdShown.z));
             sb.AppendLine("  client's names: the nadir spin is +0.0635 deg/s about Y (the solar-panel axis), 0 about X and Z  " + (aboutY ? "ok" : "DIFFERS"));
-            sb.AppendLine("  criterion: every row equal, nadir hold 0.0635 deg/s about body Y (ICD and client)  ->  " + Verdict(bad == 0 && hold && aboutY));
+            // auto-scale: every plotted value inside the axis, span at least the minimum, and not much wider than the data
+            Func<int, string, bool> scaleOk = (k, what) =>
+            {
+                float lo = scale[k], hi = scale[k + 1], dlo = scale[k + 2], dhi = scale[k + 3];
+                float span = hi - lo, need = Mathf.Max(dhi - dlo, RatePlotPanel.MinSpanDegS);
+                bool inside = dlo >= lo - 1e-6f && dhi <= hi + 1e-6f;
+                bool tight = span >= RatePlotPanel.MinSpanDegS - 1e-6f && span <= need * 1.25f + 1e-6f;
+                sb.AppendLine(F("  auto-scale, {0}: data {1:+0.0000;-0.0000} to {2:+0.0000;-0.0000} deg/s, axis {3:+0.0000;-0.0000} to {4:+0.0000;-0.0000} (span {5:0.0000}, minimum {6:0.00})  {7}",
+                    what, dlo, dhi, lo, hi, span, RatePlotPanel.MinSpanDegS, inside && tight ? "ok" : (inside ? "TOO WIDE/NARROW" : "DATA OUTSIDE")));
+                return inside && tight;
+            };
+            bool scaled = haveHoldScale && haveSpinScale && scaleOk(0, "nadir hold met 1700 s") & scaleOk(4, "detumble met 200 s");
+            float sMin, sMax;
+            RatePlotPanel.AutoScale(0.0635f, 0.0635f, out sMin, out sMax);
+            bool minSpan = Math.Abs((sMax - sMin) - RatePlotPanel.MinSpanDegS) < 1e-6f && sMin < 0.0635f && sMax > 0.0635f;
+            sb.AppendLine(F("  constant rate 0.0635 deg/s alone: axis {0:0.0000} to {1:0.0000} (the minimum span, centred on the value)  {2}", sMin, sMax, minSpan ? "ok" : "DIFFERS"));
+            sb.AppendLine("  readout under the plot: " + ui.Plot.ReadoutText);
+            sb.AppendLine("  criterion: every row equal, nadir hold 0.0635 deg/s about body Y (ICD and client), Y axis auto-scaled around the data  ->  "
+                + Verdict(bad == 0 && hold && aboutY && scaled && minSpan));
             report = sb.ToString();
         }
 
