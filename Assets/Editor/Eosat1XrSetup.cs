@@ -17,7 +17,8 @@ namespace EOSAT1.EditorTools
     ///
     ///   - XR Plug-in Management: OpenXR loader for the Windows (Standalone) target
     ///   - OpenXR: controller profiles for every PC headset (Quest, Index, Vive, WMR, Khronos Simple, hand tracking),
-    ///     single-pass instanced rendering
+    ///     multi-pass rendering (24 Nov 2026: with single-pass instanced the see-through objects, i.e. the panels,
+    ///     text labels and comfort fade, were drawn in the left eye only on Quest 2 through Link)
     ///   - "Initialize XR on Startup" OFF: XrSession starts XR itself, so the app also runs as the desktop
     ///     view when no headset is connected (DC19) without errors.
     /// </summary>
@@ -126,10 +127,10 @@ namespace EOSAT1.EditorTools
                     EditorUtility.SetDirty(f);
                     done.Add("OpenXR: " + f.GetType().Name + " enabled");
                 }
-                if (openxr.renderMode != OpenXRSettings.RenderMode.SinglePassInstanced)
+                if (openxr.renderMode != OpenXRSettings.RenderMode.MultiPass)
                 {
-                    openxr.renderMode = OpenXRSettings.RenderMode.SinglePassInstanced;
-                    done.Add("OpenXR: render mode Single Pass Instanced");
+                    openxr.renderMode = OpenXRSettings.RenderMode.MultiPass;
+                    done.Add("OpenXR: render mode Multi-pass (panels and labels in both eyes)");
                 }
                 EditorUtility.SetDirty(openxr);
             }

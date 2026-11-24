@@ -55,8 +55,10 @@ namespace EOSAT1
             root = new GameObject("ReferenceVectors").transform;
             earthArrow = MakeArrow("Vector to Earth", EarthColor);
             sunArrow = MakeArrow("Vector to Sun", SunColor);
-            earthLabel = SceneKit.Label(root, Loc.T("vec_earth"), EarthColor, 0.05f * scale);
-            sunLabel = SceneKit.Label(root, Loc.T("vec_sun"), SunColor, 0.05f * scale);
+            earthLabel = SceneKit.Label(root, Loc.T("vec_earth"), EarthColor, 0.035f);
+            sunLabel = SceneKit.Label(root, Loc.T("vec_sun"), SunColor, 0.035f);
+            earthLabel.constantApparentSize = true;   // readable and on the arrow tip near and far
+            sunLabel.constantApparentSize = true;
             Loc.Changed += Relabel;
             if (!subscribed) { viz.PoseApplied += OnPose; subscribed = true; }
         }
@@ -108,9 +110,9 @@ namespace EOSAT1
             Point(earthArrow, toEarth);
             Point(sunArrow, toSun);
 
-            float tip = lengthMeters * 1.08f * scale;
-            earthLabel.transform.position = root.position + toEarth * tip;
-            sunLabel.transform.position = root.position + toSun * tip;
+            float tip = lengthMeters * scale;
+            earthLabel.PlaceAtTip(root.position + toEarth * tip, toEarth);
+            sunLabel.PlaceAtTip(root.position + toSun * tip, toSun);
 
             earthArrow.gameObject.SetActive(showEarthVector);
             sunArrow.gameObject.SetActive(showSunVector);

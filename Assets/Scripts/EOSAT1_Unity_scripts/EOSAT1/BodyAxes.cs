@@ -30,6 +30,9 @@ namespace EOSAT1
         Transform root;
         readonly Transform[] arrows = new Transform[3];
         readonly WorldLabel[] labels = new WorldLabel[3];
+        readonly Vector3[] labelDirs = new Vector3[3];
+        [Tooltip("Letter height as a fraction of the viewing distance (0.035 = 3.5 cm at 1 m), so the letters stay readable and on their arrow tips near and far.")]
+        public float labelSize = 0.035f;
         float scale = 1f;
 
         void Start()
@@ -55,8 +58,9 @@ namespace EOSAT1
             {
                 Vector3 dir = AxisConvention.UnityLocal(set[i].IcdBodyDir).normalized;
                 arrows[i] = MakeArrow("Body " + set[i].Label + " (" + set[i].Meaning + ")", dir, set[i].Color);
-                labels[i] = SceneKit.Label(root, set[i].Label, set[i].Color, 0.05f * scale);
-                labels[i].transform.localPosition = dir * (halfLengthMeters * 1.1f * scale);
+                labels[i] = SceneKit.Label(root, set[i].Label, set[i].Color, labelSize);
+                labels[i].constantApparentSize = true;
+                labelDirs[i] = dir;
             }
         }
 
@@ -112,7 +116,13 @@ namespace EOSAT1
             root.gameObject.SetActive(visible);
             root.SetPositionAndRotation(viz.spacecraft.position, viz.spacecraft.rotation);
             for (int i = 0; i < 3; i++)
-                if (labels[i] != null) labels[i].gameObject.SetActive(showLabels);
+            {
+                if (labels[i] == null) continue;
+                labels[i].gameObject.SetActive(showLabels);
+                if (!showLabels || !visible) continue;
+                Vector3 tip = root.TransformPoint(labelDirs[i] * (halfLengthMeters * scale));
+                labels[i].PlaceAtTip(tip, root.TransformDirection(labelDirs[i]));
+            }
         }
 
         void LateUpdate()   // after VizController has rotated the spacecraft this frame

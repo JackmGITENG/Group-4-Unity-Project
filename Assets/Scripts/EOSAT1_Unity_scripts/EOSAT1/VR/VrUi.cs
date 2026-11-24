@@ -2,6 +2,7 @@ using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
@@ -169,6 +170,10 @@ namespace EOSAT1
             strip.gameObject.name = "On strip";
             strip.gameObject.SetActive(false);
 
+            // in the VR menu, pointing at a button with the laser also highlights it, so the laser and the
+            // stick share one highlight (A or the trigger then presses it)
+            if (parent.GetComponentInParent<VrMenu>(true) != null) img.gameObject.AddComponent<VrHoverSelect>();
+
             var vb = img.gameObject.AddComponent<VrButton>();
             vb.button = b;
             vb.image = img;
@@ -209,6 +214,7 @@ namespace EOSAT1
             hRt.sizeDelta = new Vector2(h * 0.5f, 0f);
 
             var s = root.gameObject.AddComponent<Slider>();
+            if (parent.GetComponentInParent<VrMenu>(true) != null) root.gameObject.AddComponent<VrHoverSelect>();
             s.targetGraphic = handle;
             s.fillRect = fillRt;
             s.handleRect = hRt;
@@ -251,6 +257,23 @@ namespace EOSAT1
             return t.TotalHours >= 1.0
                 ? string.Format("{0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds)
                 : string.Format("{0}:{1:00}", t.Minutes, t.Seconds);
+        }
+    }
+
+    /// <summary>
+    /// Pointing at a menu control (laser or mouse) makes it the selected control, so the focus frame jumps to it
+    /// and the right stick carries on from there: one highlight for both ways of choosing.
+    /// </summary>
+    public class VrHoverSelect : MonoBehaviour, IPointerEnterHandler
+    {
+        public void OnPointerEnter(PointerEventData eventData)
+        {
+            // In a real headset the PC mouse still "points" at whatever sits under it in the mirrored view,
+            // which follows the head, so the highlight would follow the user's gaze. There, the laser (VrLaser)
+            // moves the highlight instead; the mouse only does it on the desktop and in the simulated headset.
+            if (XrSession.Instance != null && XrSession.Instance.CurrentMode == XrSession.Mode.Headset) return;
+            EventSystem es = EventSystem.current;
+            if (es != null && isActiveAndEnabled && es.currentSelectedGameObject != gameObject) es.SetSelectedGameObject(gameObject);
         }
     }
 

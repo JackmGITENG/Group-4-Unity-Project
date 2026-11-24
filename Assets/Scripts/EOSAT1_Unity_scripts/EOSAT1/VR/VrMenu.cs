@@ -12,7 +12,7 @@ namespace EOSAT1
     /// <summary>
     /// The VR menu: four pages of large buttons.
     ///
-    ///   Views   the five viewpoints, closer / further, move round the spacecraft, re-centre
+    ///   Views   the five viewpoints, the distance, smooth / stepped free move, move round the spacecraft, re-centre
     ///   Time    pause, step, restart, speed, the timeline bar, back to live, recorded sessions
     ///   Show    switch each extra on or off (axes, arrows, orbit line, panels, stars), or all at once
     ///   Info    language, the controls page, the data link (cloud WebSocket, TCP or sample file; body frame), the
@@ -195,18 +195,18 @@ namespace EOSAT1
                     () => { if (ui.cameraRig != null) ui.cameraRig.SetView(index); });
             }
             firstControl[Page.Views] = viewButtons[0].gameObject;
-            Btn(p, 2f * (w + VrUi.Gap), h + VrUi.Gap, w, h, "recentre", () => { if (ui.cameraRig != null) ui.cameraRig.Recentre(); });
+            Btn(p, 2f * (w + VrUi.Gap), h + VrUi.Gap, w, h, "recentre", () => { if (ui.cameraRig != null) ui.cameraRig.ResetView(); });
 
             TextMeshProUGUI hint = Txt(p, 0, 2f * (h + VrUi.Gap), PageW, 56f, null, VrUi.SmallText, VrUi.DimTextColor);
 
             float y = 2f * (h + VrUi.Gap) + 64f;
-            Btn(p, 0, y, w, VrUi.ButtonHeight, "closer", () => { if (ui.cameraRig != null) ui.cameraRig.ChangeDistance(-0.3f); });
-            TextMeshProUGUI dist = Txt(p, w + VrUi.Gap, y, w, VrUi.ButtonHeight, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Center);
-            Btn(p, 2f * (w + VrUi.Gap), y, w, VrUi.ButtonHeight, "further", () => { if (ui.cameraRig != null) ui.cameraRig.ChangeDistance(0.3f); });
+            // closer / further is on the left stick (up / down), so only the distance is shown here
+            TextMeshProUGUI dist = Txt(p, 0, y, PageW, VrUi.ButtonHeight, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Center);
 
             y += VrUi.ButtonHeight + VrUi.Gap;
-            Txt(p, 0, y, PageW, 44f, "move_round", VrUi.SmallText, VrUi.DimTextColor);
-            y += 46f;
+            // smooth / stepped free move (replaces the "Move round the spacecraft" heading, which repeated the hint)
+            VrButton moveMode = Btn(p, 0, y, PageW, 70f, null, () => ui.SmoothOrbit = !ui.SmoothOrbit, VrUi.SmallText);
+            y += 78f;
             float w4 = (PageW - 3f * VrUi.Gap) / 4f;
             Btn(p, 0, y, w4, VrUi.ButtonHeight, "move_left", () => Orbit(-1, 0));
             Btn(p, w4 + VrUi.Gap, y, w4, VrUi.ButtonHeight, "move_right", () => Orbit(1, 0));
@@ -219,7 +219,8 @@ namespace EOSAT1
                 int current = ui.cameraRig.CurrentIndex;
                 for (int i = 0; i < 5; i++) viewButtons[i].SetActive(i == current);
                 hint.text = Loc.T("view_" + current + "_hint");
-                dist.text = Loc.T("distance", ui.cameraRig.distance);
+                dist.text = Loc.T("distance", ui.cameraRig.distance) + "     " + Loc.T("distance_stick");
+                moveMode.Label = Loc.T("move_mode", Loc.T(ui.SmoothOrbit ? "move_smooth" : "move_steps"));
             });
         }
 

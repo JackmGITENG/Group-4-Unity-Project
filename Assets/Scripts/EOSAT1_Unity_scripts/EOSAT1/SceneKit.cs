@@ -77,11 +77,34 @@ namespace EOSAT1
 
         Camera cam;
 
-        void LateUpdate()
+        Camera Cam()
         {
             if (cam == null || !cam.isActiveAndEnabled) cam = Camera.main;
-            if (cam == null) return;
-            Transform c = cam.transform;
+            return cam;
+        }
+
+        /// <summary>
+        /// Puts the label just past the tip of a line that points along 'direction', with a gap of about one
+        /// letter, so it stays on the end of its line at any viewing distance (also when the letter's size
+        /// follows the distance). Call it every frame after the line has moved.
+        /// </summary>
+        public void PlaceAtTip(Vector3 tip, Vector3 direction)
+        {
+            Camera c = Cam();
+            float d = c != null ? Vector3.Distance(c.transform.position, tip) : 1f;
+            float h = constantApparentSize ? heightMeters * d : heightMeters;
+            Vector3 dir = direction.sqrMagnitude > 1e-12f ? direction.normalized : Vector3.zero;
+            transform.position = tip + dir * (0.75f * h);
+            Face();
+        }
+
+        void LateUpdate() { Face(); }
+
+        void Face()
+        {
+            Camera ca = Cam();
+            if (ca == null) return;
+            Transform c = ca.transform;
             Vector3 away = transform.position - c.position;
             float d = away.magnitude;
             if (d < 1e-4f) return;

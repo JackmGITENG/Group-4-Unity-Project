@@ -1834,6 +1834,7 @@ MonoBehaviour:
   orbitStepDeg: 30
   orbitStepUpDeg: 20
   zoomSpeed: 1
+  panelDistance: 2.5
 --- !u!1001 &1746340709
 PrefabInstance:
   m_ObjectHideFlags: 0

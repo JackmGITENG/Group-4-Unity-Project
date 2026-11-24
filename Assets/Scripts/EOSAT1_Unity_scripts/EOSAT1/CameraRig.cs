@@ -56,6 +56,8 @@ namespace EOSAT1
         void EnsureInit()
         {
             if (inited) return;
+            startView = CurrentIndex;          // what "Reset view" goes back to: the view and distance at start-up
+            startDistance = distance;
             if (cam == null) cam = Camera.main;
             if (earth != null) earthRenderer = earth.GetComponent<Renderer>();
             inited = true;
@@ -64,6 +66,26 @@ namespace EOSAT1
         public void SetView(int index)
         {
             CurrentIndex = Mathf.Clamp(index, 0, ViewNames.Length - 1);
+        }
+
+        int startView;
+        float startDistance = 1.8f;
+
+        /// <summary>
+        /// "Reset view": back to exactly how the app opens (same view, same distance, free-move angles and the
+        /// spacecraft-fixed angles back to their start), lined up with where the user is facing now.
+        /// </summary>
+        public void ResetView()
+        {
+            EnsureInit();
+            SetView(startView);
+            distance = startDistance;
+            yaw = DefaultYaw;
+            pitch = DefaultPitch;
+            bodyYaw = 0f;
+            bodyPitch = 0f;
+            orbitVersion++;
+            Recentre();
         }
 
         /// <summary>Puts the free-orbit camera back at its starting angle.</summary>
@@ -105,6 +127,39 @@ namespace EOSAT1
             yaw += yawDeg;
             pitch = Mathf.Clamp(pitch + pitchDeg, -85f, 85f);
         }
+
+        /// <summary>
+        /// Smooth version of OrbitBy, for "smooth" free move: call it every frame with small angles while the
+        /// stick is held. In a headset the viewer glides round the spacecraft with no blink (the comfort ring
+        /// narrows the view while it turns). From a world-fixed view the first call switches to the free view
+        /// (one blink), then the glide carries on from there.
+        /// </summary>
+        public void OrbitSmooth(float yawDeg, float pitchDeg)
+        {
+            if (CurrentIndex != FreeView && CurrentIndex != BodyFixedView)
+            {
+                OrbitBy(yawDeg, pitchDeg);
+                return;
+            }
+            if (CurrentIndex == BodyFixedView)
+            {
+                bodyYaw += yawDeg;
+                bodyPitch = Mathf.Clamp(bodyPitch + pitchDeg, -85f, 85f);
+            }
+            else
+            {
+                yaw += yawDeg;
+                pitch = Mathf.Clamp(pitch + pitchDeg, -85f, 85f);
+            }
+            smoothMoved = true;
+            lastSmoothTime = Time.unscaledTime;
+        }
+
+        bool smoothMoved;
+        float lastSmoothTime = -10f;
+
+        /// <summary>True while the viewer is being glided round the spacecraft (for the comfort ring).</summary>
+        public bool SmoothOrbiting { get { return Time.unscaledTime - lastSmoothTime < 0.15f; } }
 
         Vector3 lastViewPos;
         int orbitVersion;          // counts the user's own moves round the spacecraft
@@ -219,8 +274,23 @@ namespace EOSAT1
         /// <summary>Number of rig jumps so far (for tests).</summary>
         public int HeadsetSnapCount { get; private set; }
 
-        /// <summary>Re-place the rig for the current view, lined up with where the user is facing now.</summary>
-        public void Recentre() { recentreRequested = true; }
+        /// <summary>
+        /// Re-place the rig for the current view, lined up with where the user is facing now: that facing becomes
+        /// the new "home" direction that every later view change and move keeps the spacecraft in.
+        /// </summary>
+        public void Recentre() { recentreRequested = true; recaptureHome = true; }
+
+        // "Home" facing (24 Nov 2026): the direction the seated user faces. It is taken once at start-up (and again
+        // on Reset view / Recentre, or when the headset is put back on). Every jump puts the spacecraft in that
+        // direction, NOT in whatever direction the head happens to be turned at that moment, so a user can sit
+        // facing one way for the whole run.
+        float homeYaw;
+        bool homeSet;
+        bool recaptureHome;
+
+        /// <summary>The seated user's home facing (yaw in the rig, degrees) and head position at the last jump.</summary>
+        public float HomeYaw { get { return homeYaw; } }
+        public Vector3 SnapHeadPosition { get { return snapHeadPos; } }
 
         /// <summary>Tests only: place the rig for the current view on the next Apply, at once and without the blink.</summary>
         public void ForceHeadsetSnap() { snapView = -1; snapPending = false; }
@@ -246,6 +316,7 @@ namespace EOSAT1
 
             if (snapView < 0 || settling)
             {
+                homeSet = false;          // tracking may only just have started: keep taking the facing until settled
                 Snap(p, f, u, body);
             }
             else if ((viewChanged || userMoved || drifted || recentreRequested) && !snapPending)
@@ -263,6 +334,12 @@ namespace EOSAT1
                     snapPending = false;
                 });
             }
+            else if (smoothMoved && !snapPending)
+            {
+                // smooth free move: re-place the rig for the new angle, keeping the user's own facing from the
+                // last jump (so turning the head does not drag the view along)
+                Place(p, f, u, body, true);
+            }
             else if (!snapPending && Mathf.Abs(distance - snapDistance) > 1e-4f)
             {
                 // closer / further: slide straight along the line of sight, no turning
@@ -278,7 +355,12 @@ namespace EOSAT1
         ScenePose lastPose;
         bool snapBody;
 
-        void Snap(ScenePose p, Vector3 forward, Vector3 upHint, bool body)
+        void Snap(ScenePose p, Vector3 forward, Vector3 upHint, bool body) { Place(p, forward, upHint, body, false); }
+
+        float snapHeadYaw;         // the user's facing and head position at the last jump (kept during a glide)
+        Vector3 snapHeadPos = new Vector3(0f, 1.6f, 0f);
+
+        void Place(ScenePose p, Vector3 forward, Vector3 upHint, bool body, bool glide)
         {
             XrSession xr = XrSession.Instance;
             Transform rig = xr.Rig, head = xr.Head;
@@ -287,9 +369,21 @@ namespace EOSAT1
             if (u.sqrMagnitude < 1e-6f) u = Perp(forward);
             Quaternion level = Quaternion.LookRotation(forward, u.normalized);
 
-            // line the view up with where the user is facing (yaw only; their head tilt stays their own)
-            Quaternion rot = level * Quaternion.Euler(0f, -head.localEulerAngles.y, 0f);
-            Vector3 position = -forward * distance - rot * head.localPosition;
+            // line the view up with where the user is facing (yaw only; their head tilt stays their own).
+            // A glide keeps the facing from the last jump instead.
+            if (!glide)
+            {
+                if (!homeSet || recaptureHome)
+                {
+                    homeYaw = head.localEulerAngles.y;
+                    homeSet = true;
+                    recaptureHome = false;
+                }
+                snapHeadYaw = homeYaw;              // always the home facing, not where the head is turned now
+                snapHeadPos = head.localPosition;
+            }
+            Quaternion rot = level * Quaternion.Euler(0f, -snapHeadYaw, 0f);
+            Vector3 position = -forward * distance - rot * snapHeadPos;
 
             if (body)
             {
@@ -307,7 +401,8 @@ namespace EOSAT1
             snapForward = forward;
             snapDistance = distance;
             snapOrbitVersion = orbitVersion;
-            HeadsetSnapCount++;
+            smoothMoved = false;
+            if (!glide) HeadsetSnapCount++;   // a glide is not a jump: the panels stay where they are on the rig
         }
 
         static Vector3 Perp(Vector3 v)

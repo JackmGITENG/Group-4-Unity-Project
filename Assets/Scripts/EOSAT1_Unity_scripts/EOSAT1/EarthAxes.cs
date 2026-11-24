@@ -99,7 +99,7 @@ namespace EOSAT1
             for (int i = 0; i < 3; i++)
             {
                 BuildLine(meshes[i], e.position - dirs[i] * reach, e.position + dirs[i] * reach, camPos, tanHalf);
-                if (labels[i] != null) labels[i].transform.position = e.position + dirs[i] * (reach * 1.03f);
+                if (labels[i] != null) labels[i].PlaceAtTip(e.position + dirs[i] * reach, dirs[i]);
             }
         }
 

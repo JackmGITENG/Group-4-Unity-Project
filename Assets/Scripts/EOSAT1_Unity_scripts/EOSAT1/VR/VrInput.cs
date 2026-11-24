@@ -15,16 +15,20 @@ namespace EOSAT1
     /// Khronos Simple Controller. Quest 2 buttons are exactly as before.
     ///
     ///   Controller (Quest names; other controllers in brackets)          Keyboard stand-in
+    /// Layout (24 Nov 2026): the LEFT hand flies the viewer, the RIGHT hand works the menu, and the menu being
+    /// open changes nothing on the sticks or the grips.
     ///   left Menu button (Vive / WMR: Menu; Index: System),             Tab
     ///     or Y (Index: B), or a click of the left stick / trackpad
-    ///   left stick                                                       H / K (left / right), U / J (up / down)
-    ///   right stick                                                      [ / ] (left / right), PageUp / PageDown
+    ///   left stick: left / right = round the spacecraft,                 H / K (left / right), U / J (up / down)
+    ///     up / down = closer / further
+    ///   left trigger held: left stick up / down goes over / under        Left Shift
+    ///   right stick: moves the menu highlight                            [ / ] (left / right), PageUp / PageDown
     ///   A  (right, lower button)                                         Space
     ///   B  (right, upper button)                                         Backspace
     ///   X  (left, lower button)                                          N
-    ///   left grip / right grip                                           , / .
+    ///   left grip / right grip: previous / next view                     , / .
     ///   right stick click                                                Home
-    ///   in the menu: stick + A + B                                       W A S D + Enter + Esc
+    ///   in the menu: right stick or laser + A or trigger + B             W A S D + Enter + Esc
     /// The world-space "Menu" buttons (under the status panel and on the left wrist) open the menu with the laser
     /// pointer, for controllers that have none of the buttons above (hand tracking, Khronos Simple Controller).
     ///
@@ -33,7 +37,7 @@ namespace EOSAT1
     /// </summary>
     public class VrInput
     {
-        public readonly InputAction MenuButton, A, B, X, LeftGrip, RightGrip, RightStickClick, LeftStick, RightStick;
+        public readonly InputAction MenuButton, A, B, X, LeftGrip, RightGrip, RightStickClick, LeftStick, RightStick, LeftTrigger, RightTrigger;
         readonly InputActionAsset asset;      // the UI module can only refer to actions that belong to an asset
         readonly InputActionMap controls, ui;
         readonly InputAction point, click, trackedPosition, trackedRotation, move, submit, cancel, scroll;
@@ -51,6 +55,9 @@ namespace EOSAT1
             LeftGrip = Button(controls, "Left grip", "<XRController>{LeftHand}/{GripButton}", "<Keyboard>/comma");
             RightGrip = Button(controls, "Right grip", "<XRController>{RightHand}/{GripButton}", "<Keyboard>/period");
             RightStickClick = Button(controls, "Right stick click", "<XRController>{RightHand}/{Primary2DAxisClick}", "<Keyboard>/home");
+            LeftTrigger = Button(controls, "Left trigger", "<XRController>{LeftHand}/{TriggerButton}", "<Keyboard>/leftShift");
+            // the laser's "click" (VrLaser); hand tracking: pinch
+            RightTrigger = Button(controls, "Right trigger", "<XRController>{RightHand}/{TriggerButton}", "<XRController>{RightHand}/{PointerActivated}");
 
             LeftStick = controls.AddAction("Left stick", InputActionType.Value, expectedControlLayout: "Vector2");
             LeftStick.AddBinding("<XRController>{LeftHand}/{Primary2DAxis}");
@@ -66,13 +73,14 @@ namespace EOSAT1
             point = ui.AddAction("Point", InputActionType.PassThrough, "<Mouse>/position", expectedControlLayout: "Vector2");
             click = ui.AddAction("Click", InputActionType.PassThrough, expectedControlLayout: "Button");
             click.AddBinding("<Mouse>/leftButton");
-            click.AddBinding("<XRController>{RightHand}/{TriggerButton}");
-            click.AddBinding("<XRController>{RightHand}/{PointerActivated}");   // hand tracking (Hand Interaction profile): pinch to click
+            // the controller ray and trigger are handled by VrLaser, not by the UI module (it did not react in
+            // the headset); leaving them out here also means one trigger pull can never click twice
             scroll = ui.AddAction("Scroll", InputActionType.PassThrough, "<Mouse>/scroll", expectedControlLayout: "Vector2");
             trackedPosition = ui.AddAction("Tracked position", InputActionType.PassThrough, "<XRController>{RightHand}/pointerPosition", expectedControlLayout: "Vector3");
             trackedRotation = ui.AddAction("Tracked rotation", InputActionType.PassThrough, "<XRController>{RightHand}/pointerRotation", expectedControlLayout: "Quaternion");
             move = ui.AddAction("Move", InputActionType.PassThrough, expectedControlLayout: "Vector2");
-            move.AddBinding("<XRController>{LeftHand}/{Primary2DAxis}");
+            // only the right stick moves the menu highlight: the left stick always moves the viewer round the
+            // spacecraft (see VrInterface.ReadControllers), also while the menu is open
             move.AddBinding("<XRController>{RightHand}/{Primary2DAxis}");
             move.AddCompositeBinding("2DVector")
                 .With("Up", "<Keyboard>/w").With("Down", "<Keyboard>/s").With("Left", "<Keyboard>/a").With("Right", "<Keyboard>/d");
@@ -136,8 +144,7 @@ namespace EOSAT1
             module.point = InputActionReference.Create(point);
             module.leftClick = InputActionReference.Create(click);
             module.scrollWheel = InputActionReference.Create(scroll);
-            module.trackedDevicePosition = InputActionReference.Create(trackedPosition);
-            module.trackedDeviceOrientation = InputActionReference.Create(trackedRotation);
+            // no tracked-device pointer in the UI module: the laser is VrLaser
             module.move = InputActionReference.Create(move);
             module.submit = InputActionReference.Create(submit);
             module.cancel = InputActionReference.Create(cancel);

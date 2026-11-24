@@ -97,7 +97,8 @@ namespace EOSAT1
             Quaternion now = xr.Rig.rotation;
             float dt = Time.unscaledDeltaTime;
             float rate = 0f;
-            bool bodyView = cameraRig != null && cameraRig.CurrentIndex == CameraRig.BodyFixedView;
+            // the spacecraft-fixed view turns the user's frame, and so does a smooth free move
+            bool bodyView = cameraRig != null && (cameraRig.CurrentIndex == CameraRig.BodyFixedView || cameraRig.SmoothOrbiting);
             if (haveLast && dt > 1e-5f && bodyView) rate = Quaternion.Angle(lastRigRotation, now) / dt;
             lastRigRotation = now;
             haveLast = true;

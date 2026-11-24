@@ -102,12 +102,16 @@ namespace EOSAT1
             { "closer",      new[] { "Closer", "Plus près" } },
             { "further",     new[] { "Further", "Plus loin" } },
             { "distance",    new[] { "Distance {0:0.0} m", "Distance {0:0.0} m" } },
-            { "recentre",    new[] { "Re-centre", "Recentrer" } },
+            { "distance_stick", new[] { "(left stick up / down)", "(manche gauche haut / bas)" } },
+            { "recentre",    new[] { "Reset view", "Réinitialiser la vue" } },
             { "move_left",   new[] { "Left", "Gauche" } },
             { "move_right",  new[] { "Right", "Droite" } },
             { "move_up",     new[] { "Up", "Haut" } },
             { "move_down",   new[] { "Down", "Bas" } },
             { "move_round",  new[] { "Move round the spacecraft", "Tourner autour du satellite" } },
+            { "move_mode",   new[] { "Left stick moves round the spacecraft:  {0}", "Le manche gauche tourne autour du satellite :  {0}" } },
+            { "move_steps",  new[] { "IN STEPS", "PAR PAS" } },
+            { "move_smooth", new[] { "SMOOTH", "EN CONTINU" } },
 
             // ---- time
             { "pause",       new[] { "Pause", "Pause" } },
@@ -227,32 +231,28 @@ namespace EOSAT1
             { "perf_done",   new[] { "Test finished. Report saved in vr_logs.", "Test terminé. Rapport enregistré dans vr_logs." } },
             { "axes_named",  new[] { "Spacecraft axes named as: {0}", "Axes du satellite nommés selon : {0}" } },
             { "help_text",   new[] {
-                "LEFT controller\n" +
-                "  Menu button, Y, or press the left stick: open / close this menu\n" +
-                "  (or point at a \"Menu\" button: under the status panel or on the left wrist)\n" +
-                "  Stick: move round the spacecraft     X: hide / show arrows and axes\n" +
-                "  Grip: one step back in time\n" +
-                "RIGHT controller\n" +
-                "  Stick left / right: previous / next view     up / down: closer / further\n" +
-                "  Press the stick: re-centre the view\n" +
-                "  A: pause / play     B: back to live     Grip: one step forward\n" +
-                "IN THE MENU\n" +
-                "  Either stick moves the highlight, A or trigger selects, B goes back.\n" +
-                "  Or point with the right controller and pull the trigger.\n" +
+                "LEFT controller: move the viewer (menu open or closed)\n" +
+                "  Stick left / right: round the spacecraft     up / down: closer / further\n" +
+                "  Hold the trigger + stick up / down: over / under the spacecraft\n" +
+                "  Menu button, Y, or press the stick: open / close this menu     X: hide / show arrows and axes\n" +
+                "RIGHT controller: the menu\n" +
+                "  Stick: move the highlight     or point the laser at a button\n" +
+                "  A or trigger: press the highlighted button     B: back / close\n" +
+                "  Menu closed: A = pause / play, B = back to live     Press the stick: reset the view\n" +
+                "GRIPS (both hands): left = previous view, right = next view\n" +
+                "Step through the data one point at a time on the Time page.\n" +
                 "Other headsets (Index, Vive, WMR): Menu = Menu / System / B button; A, B = the face buttons.\n" +
                 "PC keyboard: Tab = menu.",
-                "Manette GAUCHE\n" +
-                "  Bouton Menu, Y, ou appui sur le manche gauche : ouvrir / fermer ce menu\n" +
-                "  (ou visez un bouton « Menu » : sous le panneau d'état ou au poignet gauche)\n" +
-                "  Manche : tourner autour du satellite     X : masquer / afficher flèches et axes\n" +
-                "  Gâchette latérale : reculer d'un pas dans le temps\n" +
-                "Manette DROITE\n" +
-                "  Manche gauche / droite : vue précédente / suivante     haut / bas : plus près / plus loin\n" +
-                "  Appui sur le manche : recentrer la vue\n" +
-                "  A : pause / lecture     B : retour au direct     Gâchette latérale : un pas en avant\n" +
-                "DANS LE MENU\n" +
-                "  Un manche déplace la sélection, A ou la gâchette valide, B revient en arrière.\n" +
-                "  Ou visez avec la manette droite et appuyez sur la gâchette.\n" +
+                "Manette GAUCHE : déplacer le point de vue (menu ouvert ou fermé)\n" +
+                "  Manche gauche / droite : tourner autour du satellite     haut / bas : plus près / plus loin\n" +
+                "  Gâchette maintenue + manche haut / bas : passer au-dessus / au-dessous du satellite\n" +
+                "  Bouton Menu, Y, ou appui sur le manche : ouvrir / fermer ce menu     X : masquer / afficher flèches et axes\n" +
+                "Manette DROITE : le menu\n" +
+                "  Manche : déplacer la sélection     ou visez un bouton avec le laser\n" +
+                "  A ou gâchette : appuyer sur le bouton sélectionné     B : retour / fermer\n" +
+                "  Menu fermé : A = pause / lecture, B = retour au direct     Appui sur le manche : réinitialiser la vue\n" +
+                "GÂCHETTES LATÉRALES (deux mains) : gauche = vue précédente, droite = vue suivante\n" +
+                "Avancer d'un point à la fois dans les données : page Temps.\n" +
                 "Autres casques (Index, Vive, WMR) : Menu = bouton Menu / Système / B ; A, B = boutons de face.\n" +
                 "Clavier du PC : Tab = menu." } },
 

@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.UI;
 
 namespace EOSAT1
 {
@@ -40,8 +42,46 @@ namespace EOSAT1
         [Tooltip("One push of the left stick moves the viewer this far round the spacecraft (degrees).")]
         public float orbitStepDeg = 30f;
         public float orbitStepUpDeg = 20f;
-        [Tooltip("Right stick up / down: metres per second towards / away from the spacecraft.")]
+        [Tooltip("Left stick up / down: metres per second towards / away from the spacecraft at full push (a small push goes slower).")]
         public float zoomSpeed = 1.0f;
+        [Tooltip("Holding the left stick keeps stepping round the spacecraft: first repeat after this many seconds...")]
+        public float orbitRepeatDelay = 0.45f;
+        [Tooltip("...then one step every this many seconds while the stick is held.")]
+        public float orbitRepeatRate = 0.35f;
+        float nextOrbitRepeat;
+
+        [Header("Menu buttons")]
+        [Tooltip("Extra pointable \"Menu\" buttons (under the status panel and on the left wrist), for controllers without a menu button or for hand tracking. Off: the menu opens and closes with Y / the menu button / pressing the left stick only.")]
+        public bool pointableMenuButtons = false;
+
+        readonly VrLaser laser = new VrLaser();
+        readonly List<Canvas> laserTargets = new List<Canvas>();
+        /// <summary>The control the laser is on now (for tests).</summary>
+        public Selectable LaserHovered { get { return laser.Hovered; } }
+
+        [Header("Free move")]
+        [Tooltip("Off: the left stick moves round the spacecraft in steps, each through a short blink (most comfortable). On: it glides smoothly while held, like dragging with the mouse. Also switchable in the VR menu (Views page).")]
+        public bool smoothOrbit = false;
+        [Tooltip("Smooth free move: turning speed round the spacecraft at full stick (degrees per second).")]
+        public float smoothYawDegPerSec = 45f;
+        public float smoothPitchDegPerSec = 30f;
+
+        /// <summary>Smooth or stepped free move (the menu's toggle).</summary>
+        public bool SmoothOrbit
+        {
+            get { return smoothOrbit; }
+            set
+            {
+                if (smoothOrbit == value) return;
+                smoothOrbit = value;
+                if (viz != null) viz.LogNote("free move: " + (value ? "smooth" : "in steps"));
+            }
+        }
+
+        [Header("Panel comfort")]
+        [Tooltip("Pushes every headset panel this many times farther away and scales it up to match, so the layout looks the same but is easier to focus on. 1 = the old layout.")]
+        [Range(1f, 2.5f)]
+        public float panelDistance = 1.6f;
 
         public VrInput Input { get; private set; }
         public VrMenu Menu { get; private set; }
@@ -71,7 +111,7 @@ namespace EOSAT1
         int lastSnapCount = -1;
         bool headset;
         Material skybox;
-        readonly VrInput.Flicker leftFlick = new VrInput.Flicker(), rightFlick = new VrInput.Flicker();
+        readonly VrInput.Flicker leftFlick = new VrInput.Flicker();
         SpacecraftMenu oldMenu;
 
         void Start()
@@ -109,6 +149,7 @@ namespace EOSAT1
                 return;
             }
             Place();
+            if (headset) UpdateLaser(XrSession.Instance);
             ReadControllers();
             LogControllersWhenTheyChange();
         }
@@ -150,7 +191,7 @@ namespace EOSAT1
 
             // A "Menu" button the laser pointer can click (works with any controller, even one without a menu
             // button, and with hand tracking). Headset only: the desktop has Tab and its own button.
-            if (headset)
+            if (headset && pointableMenuButtons)
             {
                 menuButtonCanvas = VrUi.Panel("VR Menu Button", 420f, 112f, cam);
                 menuButtonCanvas.transform.SetParent(anchor, false);
@@ -239,16 +280,18 @@ namespace EOSAT1
                 if (cameraRig != null && cameraRig.HeadsetSnapCount != lastSnapCount && xr.Head != null)
                 {
                     lastSnapCount = cameraRig.HeadsetSnapCount;
-                    anchor.localPosition = xr.Head.localPosition;
-                    anchor.localRotation = Quaternion.Euler(0f, xr.Head.localEulerAngles.y, 0f);
+                    // the panels face the user's home direction (like the spacecraft), not where the head is turned
+                    anchor.localPosition = cameraRig.SnapHeadPosition;
+                    anchor.localRotation = Quaternion.Euler(0f, cameraRig.HomeYaw, 0f);
                 }
-                Put(Menu.Canvas, new Vector3(0f, -0.46f, 0.72f), 42f);
-                Put(Status.Canvas, new Vector3(-0.80f, -0.05f, 0.80f), 0f);
+                float d = panelDistance;
+                Put(Menu.Canvas, new Vector3(0f, -0.46f, 0.72f), 42f, 1f, d);
+                Put(Status.Canvas, new Vector3(-0.80f, -0.05f, 0.80f), 0f, 1f, d);
                 // mission data column on the right: 2D orbit (top, tilted down to the eyes), spin rate, ground track
-                Put(OrbitMap.Canvas, new Vector3(0.84f, 0.31f, 0.80f), -15f, ColumnScale);
-                Put(Plot.Canvas, new Vector3(0.84f, -0.08f, 0.82f), 0f, ColumnScale);
-                Put(GroundTrack.Canvas, new Vector3(0.84f, -0.47f, 0.76f), 22f, ColumnScale);
-                if (menuButtonCanvas != null) Put(menuButtonCanvas, new Vector3(-0.80f, -0.50f, 0.78f), 20f);
+                Put(OrbitMap.Canvas, new Vector3(0.84f, 0.31f, 0.80f), -15f, ColumnScale, d);
+                Put(Plot.Canvas, new Vector3(0.84f, -0.08f, 0.82f), 0f, ColumnScale, d);
+                Put(GroundTrack.Canvas, new Vector3(0.84f, -0.47f, 0.76f), 22f, ColumnScale, d);
+                if (menuButtonCanvas != null) Put(menuButtonCanvas, new Vector3(-0.80f, -0.50f, 0.78f), 20f, 1f, d);
             }
             else
             {
@@ -264,12 +307,13 @@ namespace EOSAT1
         /// <summary>Size of the mission data column's panels relative to the other panels (headset / desktop).</summary>
         const float ColumnScale = 0.85f, DesktopColumnScale = 0.70f;
 
-        /// <summary>Places a panel in the frame, turned to face the user, with its top tilted away by tiltDeg.</summary>
-        static void Put(Canvas c, Vector3 localPosition, float tiltDeg, float scale = 1f)
+        /// <summary>Places a panel in the frame, turned to face the user, with its top tilted away by tiltDeg.
+        /// dist pushes it out from the eyes and scales it by the same amount, so it looks the same size.</summary>
+        static void Put(Canvas c, Vector3 localPosition, float tiltDeg, float scale = 1f, float dist = 1f)
         {
             Transform t = c.transform;
-            t.localScale = Vector3.one * VrUi.MetersPerPixel * scale;
-            t.localPosition = localPosition;
+            t.localScale = Vector3.one * VrUi.MetersPerPixel * scale * dist;
+            t.localPosition = localPosition * dist;
             Vector3 flat = new Vector3(localPosition.x, 0f, localPosition.z);
             Quaternion face = flat.sqrMagnitude > 1e-6f ? Quaternion.LookRotation(flat.normalized, Vector3.up) : Quaternion.identity;
             t.localRotation = face * Quaternion.Euler(tiltDeg, 0f, 0f);
@@ -349,6 +393,9 @@ namespace EOSAT1
 
         // ------------------------------------------------------------------ controller buttons
 
+        // Left hand = fly the viewer (stick round / closer / further, trigger held = over / under).
+        // Right hand = the menu (stick moves the highlight, A / trigger press, B back) and the playback buttons.
+        // Grips = previous / next view. The sticks and grips do the same thing with the menu open or closed.
         void ReadControllers()
         {
             if (Input.MenuButton.WasPressedThisFrame())
@@ -361,9 +408,17 @@ namespace EOSAT1
                 RelabelMenuButtons();     // the menu was closed from inside (Close / B)
             }
 
+            if (cameraRig != null)
+            {
+                if (Input.LeftGrip.WasPressedThisFrame()) StepView(-1);
+                if (Input.RightGrip.WasPressedThisFrame()) StepView(1);
+                if (Input.RightStickClick.WasPressedThisFrame()) cameraRig.ResetView();
+                ReadLeftStick();
+            }
+
             if (Menu.IsOpen)
             {
-                // in the menu the sticks and A belong to the menu; B goes back / closes
+                // in the menu, A and B belong to the menu (A presses the highlight, B goes back / closes)
                 if (Input.B.WasPressedThisFrame()) Menu.Back();
                 return;
             }
@@ -371,24 +426,70 @@ namespace EOSAT1
             if (Input.A.WasPressedThisFrame() && playback != null) playback.TogglePause();
             if (Input.B.WasPressedThisFrame() && playback != null) playback.GoLive();
             if (Input.X.WasPressedThisFrame()) SetReferences(!AnyReferenceShown);
-            if (Input.LeftGrip.WasPressedThisFrame() && playback != null) playback.Step(-1);
-            if (Input.RightGrip.WasPressedThisFrame() && playback != null) playback.Step(1);
-            if (cameraRig == null) return;
-            if (Input.RightStickClick.WasPressedThisFrame()) cameraRig.Recentre();
+        }
 
-            Vector2 right = Input.RightStick.ReadValue<Vector2>();
-            int view = rightFlick.FlickX(right);
-            if (view != 0)
-            {
-                int n = CameraRig.ViewNames.Length;
-                cameraRig.SetView((cameraRig.CurrentIndex + view + n) % n);
-            }
-            if (Mathf.Abs(right.y) > 0.5f && Mathf.Abs(right.y) > Mathf.Abs(right.x))
-                cameraRig.ChangeDistance(-right.y * zoomSpeed * Time.unscaledDeltaTime);   // up = closer
+        void UpdateLaser(XrSession xr)
+        {
+            if (xr == null) return;
+            laserTargets.Clear();
+            laserTargets.Add(Menu.Canvas);
+            laserTargets.Add(Status.Canvas);
+            laserTargets.Add(Plot.Canvas);
+            laserTargets.Add(GroundTrack.Canvas);
+            laserTargets.Add(OrbitMap.Canvas);
+            if (menuButtonCanvas != null) laserTargets.Add(menuButtonCanvas);
+            if (wristCanvas != null) laserTargets.Add(wristCanvas);
+            laser.Update(xr.RightHand, xr.RightRay, xr.rayLength, Input.RightTrigger.WasPressedThisFrame(),
+                Input.RightTrigger.IsPressed(), laserTargets, Menu.Canvas);
+        }
 
+        void StepView(int by)
+        {
+            int n = CameraRig.ViewNames.Length;
+            cameraRig.SetView((cameraRig.CurrentIndex + by + n) % n);
+        }
+
+        /// <summary>
+        /// Left stick: left / right goes round the spacecraft; up / down is closer / further. With the left
+        /// trigger held, up / down goes over / under the spacecraft instead. Round / over / under is in steps
+        /// (each through a blink) or smooth, per the menu's toggle; closer / further is always smooth.
+        /// </summary>
+        void ReadLeftStick()
+        {
             Vector2 left = Input.LeftStick.ReadValue<Vector2>();
-            int ox = leftFlick.FlickX(left), oy = leftFlick.FlickY(left);
-            if (ox != 0 || oy != 0) cameraRig.OrbitBy(ox * orbitStepDeg, oy * orbitStepUpDeg);
+            bool overUnder = Input.LeftTrigger.IsPressed();
+            float dt = Time.unscaledDeltaTime;
+            const float deadZone = 0.2f;
+
+            // closer / further: speed follows how far the stick is pushed (up = closer)
+            if (!overUnder && Mathf.Abs(left.y) > deadZone && Mathf.Abs(left.y) > Mathf.Abs(left.x) * 0.5f)
+            {
+                float push = Mathf.Sign(left.y) * (Mathf.Abs(left.y) - deadZone) / (1f - deadZone);
+                cameraRig.ChangeDistance(-push * zoomSpeed * dt);
+            }
+
+            Vector2 orbit = new Vector2(left.x, overUnder ? left.y : 0f);
+            if (smoothOrbit)
+            {
+                float sx = Mathf.Abs(orbit.x) > deadZone ? orbit.x : 0f;
+                float sy = Mathf.Abs(orbit.y) > deadZone ? orbit.y : 0f;
+                if (sx != 0f || sy != 0f) cameraRig.OrbitSmooth(sx * smoothYawDegPerSec * dt, sy * smoothPitchDegPerSec * dt);
+                return;
+            }
+
+            int ox = leftFlick.FlickX(orbit), oy = leftFlick.FlickY(orbit);
+            if (ox != 0 || oy != 0)
+            {
+                cameraRig.OrbitBy(ox * orbitStepDeg, oy * orbitStepUpDeg);
+                nextOrbitRepeat = Time.unscaledTime + orbitRepeatDelay;
+            }
+            else if (orbit.magnitude > 0.7f && Time.unscaledTime >= nextOrbitRepeat)
+            {
+                // still held after a push: keep going the same way
+                bool sideways = Mathf.Abs(orbit.x) >= Mathf.Abs(orbit.y);
+                cameraRig.OrbitBy(sideways ? Mathf.Sign(orbit.x) * orbitStepDeg : 0f, sideways ? 0f : Mathf.Sign(orbit.y) * orbitStepUpDeg);
+                nextOrbitRepeat = Time.unscaledTime + orbitRepeatRate;
+            }
         }
     }
 }
