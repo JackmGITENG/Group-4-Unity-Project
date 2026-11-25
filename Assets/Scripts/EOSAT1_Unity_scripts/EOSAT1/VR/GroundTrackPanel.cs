@@ -49,6 +49,10 @@ namespace EOSAT1
         /// <summary>Last thing that happened (opened / picture / error), for the Info page and the tests.</summary>
         public string LastMessage { get; private set; }
         public bool HasPicture { get { return pictureTex != null; } }
+        /// <summary>The latest picture of the page (null until one has loaded), for the large view (Info > Ground track).</summary>
+        public Texture PictureTexture { get { return pictureTex != null && picture.enabled ? pictureTex : null; } }
+        /// <summary>The line under the title ("Updated ..." or why there is no picture yet).</summary>
+        public string StatusLine { get { return text != null ? text.text : ""; } }
 
         public static GroundTrackPanel Create(Camera eventCamera)
         {
@@ -131,7 +135,10 @@ namespace EOSAT1
             UnityEngine.Debug.Log("EOSAT1 ground track: opened " + url + " in the default browser");
         }
 
-        void Update()
+        void Update() { Tick(); }
+
+        /// <summary>One step of the picture loop. The large view calls it while this panel is switched off.</summary>
+        public void Tick()
         {
             AppSettings st = AppSettings.Current;
             if (!st.groundTrackSnapshot || Url.Length == 0) return;

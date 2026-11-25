@@ -55,6 +55,84 @@ namespace EOSAT1
         public bool pointableMenuButtons = false;
 
         readonly VrLaser laser = new VrLaser();
+        readonly List<Canvas> highlightCanvases = new List<Canvas>();     // panels where pointing also highlights
+
+        // ------------------------------------------------------------------ start page (25 Nov 2026)
+
+        /// <summary>The start page (home): shown when the app opens and from Info > Return to home.</summary>
+        public StartPage Home { get; private set; }
+        Canvas hintCanvas;
+        TextMeshProUGUI hintText;
+        bool sceneHidden, pausedBeforeHome;
+        int savedCullingMask;
+        const int UiLayer = 5;          // Unity's built-in "UI" layer
+
+        void RelabelHint() { if (hintText != null) hintText.text = Loc.T("menu_hint"); }
+
+        /// <summary>Show the start page: the menu closes, the scene is hidden (only the stars stay), the data pauses.</summary>
+        public void ShowHome()
+        {
+            if (Home == null) return;
+            Menu.SetOpen(false);
+            RelabelMenuButtons();
+            if (playback != null && !Home.IsOpen) { pausedBeforeHome = playback.IsPaused; playback.Pause(); }
+            Home.Open(StartPage.Sub.Home);
+            HideScene(true);
+            if (viz != null) viz.LogNote("start page shown");
+        }
+
+        /// <summary>START: hide the start page, show the scene from the starting view, and let the data run.</summary>
+        public void StartSimulation()
+        {
+            if (Home == null) return;
+            Home.Open(StartPage.Sub.Closed);
+            HideScene(false);
+            if (cameraRig != null) cameraRig.ResetView();
+            if (playback != null)
+            {
+                if (!pausedBeforeHome) playback.Resume();
+                if (playback.CanGoLive) playback.GoLive();
+            }
+            if (viz != null) viz.LogNote("simulation started from the start page");
+        }
+
+        /// <summary>
+        /// While the start page is open the camera draws only the UI layer: the panels, the hands and the laser, in
+        /// front of the stars (the skybox), so the user floats in empty space. Everything comes back on START.
+        /// </summary>
+        void HideScene(bool hide)
+        {
+            if (cam == null || hide == sceneHidden) return;
+            if (hide)
+            {
+                foreach (Canvas c in Home.Canvases) SetLayer(c.transform);
+                SetLayer(Menu.ControlsCanvas.transform);
+                XrSession xr = XrSession.Instance;
+                if (xr != null && xr.Rig != null) SetLayer(xr.Rig);
+                savedCullingMask = cam.cullingMask;
+                cam.cullingMask = 1 << UiLayer;
+            }
+            else cam.cullingMask = savedCullingMask;
+            sceneHidden = hide;
+        }
+
+        static void SetLayer(Transform t)
+        {
+            t.gameObject.layer = UiLayer;
+            for (int i = 0; i < t.childCount; i++) SetLayer(t.GetChild(i));
+        }
+
+        /// <summary>The side panels and the "Y to open menu" reminder step aside while the start page is open.</summary>
+        void ApplyPanelVisibility()
+        {
+            bool home = Home != null && Home.IsOpen;
+            SetVisible(Status.Canvas, ShowStatus && !home);
+            SetVisible(Plot.Canvas, ShowPlot && !home);
+            SetVisible(GroundTrack.Canvas, ShowGroundTrack && !home);
+            if (hintCanvas != null) SetVisible(hintCanvas, !home);
+        }
+
+        static void SetVisible(Canvas c, bool on) { if (c.gameObject.activeSelf != on) c.gameObject.SetActive(on); }
         readonly List<Canvas> laserTargets = new List<Canvas>();
         /// <summary>The control the laser is on now (for tests).</summary>
         public Selectable LaserHovered { get { return laser.Hovered; } }
@@ -149,6 +227,7 @@ namespace EOSAT1
                 return;
             }
             Place();
+            ApplyPanelVisibility();
             if (headset) UpdateLaser(XrSession.Instance);
             ReadControllers();
             LogControllersWhenTheyChange();
@@ -186,8 +265,21 @@ namespace EOSAT1
             GroundTrack = GroundTrackPanel.Create(cam);
             // the 2D orbit view panel was removed from the headset layout (24 Nov 2026): OrbitMap stays null
             Menu = VrMenu.Create(this, cam);
-            foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, Menu.Canvas })
+            Home = StartPage.Create(this, cam);
+            foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, Menu.Canvas, Menu.ControlsCanvas, Menu.TrackCanvas })
                 c.transform.SetParent(anchor, false);
+            foreach (Canvas c in Home.Canvases) c.transform.SetParent(anchor, false);
+
+            // a small reminder under the status panel, for users who skipped CONTROLS on the start page (headset only:
+            // the desktop has its own Menu button)
+            if (headset)
+            {
+                hintCanvas = VrUi.Panel("VR Menu Hint", 460f, 84f, cam);
+                hintCanvas.transform.SetParent(anchor, false);
+                hintText = VrUi.Text(hintCanvas.transform, 16, 12, 428, 60, "", VrUi.BodyText, TextAlignmentOptions.Center, VrUi.TextColor, true);
+                Loc.Changed += RelabelHint;
+                RelabelHint();
+            }
 
             // A "Menu" button the laser pointer can click (works with any controller, even one without a menu
             // button, and with hand tracking). Headset only: the desktop has Tab and its own button.
@@ -222,6 +314,7 @@ namespace EOSAT1
             if (headset) Comfort = gameObject.AddComponent<VrComfort>();
 
             Built = true;
+            ShowHome();          // the app opens on the start page
         }
 
         /// <summary>Open or close the VR menu (controller menu button, Tab, or one of the "Menu" buttons).</summary>
@@ -243,6 +336,7 @@ namespace EOSAT1
         {
             // desktop only: a visible way to the same menu as the Tab key
             if (!Built || headset || viz == null || viz.hideInterfaceFor2D || XrSession.DesktopOverlayHidden || Menu == null) return;
+            if (Home != null && Home.IsOpen) return;        // the start page has its own buttons
             int fs = VizController.OverlayFontSize;
             if (AppInfo.LogFolderIsFallback)
             {
@@ -265,6 +359,7 @@ namespace EOSAT1
         void OnDestroy()
         {
             Loc.Changed -= RelabelMenuButtons;
+            Loc.Changed -= RelabelHint;
             if (Input != null) Input.Dispose();
             if (skybox != null) RenderSettings.skybox = skybox;
         }
@@ -286,6 +381,15 @@ namespace EOSAT1
                 }
                 float d = panelDistance;
                 Put(Menu.Canvas, new Vector3(0f, -0.46f, 0.72f), 42f, 1f, d);
+                // the controls diagram (Info > Controls): straight ahead above the menu, about 1.18 m wide
+                Put(Menu.ControlsCanvas, BigPanelPos, 0f, ControlsScale, d);
+                Put(Menu.TrackCanvas, BigPanelPos, 0f, ControlsScale, d);
+                // start page: the home panel at eye level, its sub-pages where the controls diagram goes, Back under them
+                Put(Home.HomeCanvas, new Vector3(0f, 0.04f, 1.0f), 0f, 1f, d);
+                Put(Home.TutorialCanvas, BigPanelPos, 0f, ControlsScale, d);
+                Put(Home.MissionCanvas, BigPanelPos, 0f, MissionScale, d);
+                Put(Home.BackStrip, new Vector3(0f, -0.25f, 1.03f), 0f, 1f, d);
+                if (hintCanvas != null) Put(hintCanvas, Side(-1f, -0.47f), 10f, 1f, d);
                 // like a triple-monitor desk: the status panel and the mission data column sit at the same distance
                 // on an arc round the seat, each turned to face the user (angle and distance: VrLook, live)
                 Put(Status.Canvas, Side(-1f, -0.05f), 0f, 1f, d);
@@ -300,11 +404,24 @@ namespace EOSAT1
             {
                 // desktop: in front of the camera, small enough to leave the spacecraft visible in the middle
                 Put(Menu.Canvas, new Vector3(0f, -0.02f, 1.15f), 0f);
+                Put(Menu.ControlsCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
+                Put(Menu.TrackCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
+                Put(Home.HomeCanvas, new Vector3(0f, 0f, 1.2f), 0f, 0.8f);
+                Put(Home.TutorialCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
+                Put(Home.MissionCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.66f);
+                Put(Home.BackStrip, new Vector3(0f, -0.31f, 1.10f), 0f, 0.7f);
                 Put(Status.Canvas, new Vector3(-0.78f, 0.12f, 1.25f), 0f);
                 Put(Plot.Canvas, new Vector3(0.80f, 0.27f, 1.25f), 0f, DesktopColumnScale);
                 Put(GroundTrack.Canvas, new Vector3(0.80f, -0.11f, 1.25f), 0f, DesktopColumnScale);
             }
         }
+
+        /// <summary>Size of the controls diagram in the headset (1 = one picture pixel per panel pixel).</summary>
+        const float ControlsScale = 0.67f;
+        /// <summary>Size of the mission panel in the headset: about 1.2 m wide, as wide as the controls diagram.</summary>
+        const float MissionScale = 0.8f;
+        /// <summary>Where the large panels go in the headset (controls diagram, large ground track, tutorial, mission).</summary>
+        static readonly Vector3 BigPanelPos = new Vector3(0f, 0.18f, 1.05f);     // about 1.18 m wide: just clear of the side panels at 48 degrees
 
         /// <summary>A point on the side arc: left (-1) or right (+1), at height y, from the look settings.</summary>
         static Vector3 Side(float side, float y)
@@ -407,6 +524,13 @@ namespace EOSAT1
         // Grips = previous / next view. The sticks and grips do the same thing with the menu open or closed.
         void ReadControllers()
         {
+            if (Home != null && Home.IsOpen)
+            {
+                // the start page: A / trigger / stick work its buttons through the UI; B goes back from a sub-page.
+                // Nothing else (no menu, no moving round the spacecraft) until START.
+                if (Input.B.WasPressedThisFrame()) Home.Back();
+                return;
+            }
             if (Input.MenuButton.WasPressedThisFrame())
             {
                 ToggleMenu();
@@ -440,15 +564,20 @@ namespace EOSAT1
         void UpdateLaser(XrSession xr)
         {
             if (xr == null) return;
+            if (highlightCanvases.Count == 0) { highlightCanvases.Add(Menu.Canvas); highlightCanvases.Add(Home.HomeCanvas); highlightCanvases.Add(Home.BackStrip); }
             laserTargets.Clear();
             laserTargets.Add(Menu.Canvas);
+            laserTargets.Add(Menu.ControlsCanvas);
+            laserTargets.Add(Menu.TrackCanvas);
+            foreach (Canvas c in Home.Canvases) laserTargets.Add(c);
+            if (hintCanvas != null) laserTargets.Add(hintCanvas);
             laserTargets.Add(Status.Canvas);
             laserTargets.Add(Plot.Canvas);
             laserTargets.Add(GroundTrack.Canvas);
             if (menuButtonCanvas != null) laserTargets.Add(menuButtonCanvas);
             if (wristCanvas != null) laserTargets.Add(wristCanvas);
             laser.Update(xr.RightHand, xr.RightRay, xr.rayLength, Input.RightTrigger.WasPressedThisFrame(),
-                Input.RightTrigger.IsPressed(), laserTargets, Menu.Canvas);
+                Input.RightTrigger.IsPressed(), laserTargets, highlightCanvases);
         }
 
         void StepView(int by)

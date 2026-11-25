@@ -27,7 +27,7 @@ namespace EOSAT1
         public const float Width = 1000f, Height = 760f;
         const float Margin = 24f, PageY = 128f, PageW = Width - 2f * Margin, PageH = Height - PageY - Margin;
 
-        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink, Requests }
+        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink, Requests, Track }
 
         VrInterface ui;
         Canvas canvas;
@@ -51,8 +51,116 @@ namespace EOSAT1
             var m = c.gameObject.AddComponent<VrMenu>();
             m.ui = ui;
             m.canvas = c;
+            m.eventCamera = eventCamera;
             m.Build();
             return m;
+        }
+
+        // ------------------------------------------------------------------ controls diagram (24-25 Nov 2026)
+        //
+        // Info > Controls shows a labelled picture of both controllers on its own large panel, above the menu
+        // (VrInterface places it). The pictures are Assets/Resources/EOSAT1 Controls EN.bytes and FR.bytes: PNG
+        // files kept as raw bytes so Unity does not compress the text in them. To change a label, redraw the PNG
+        // (tools/controls_diagram.py) and replace the .bytes file.
+
+        public const float ControlsWidth = 2200f, ControlsHeight = 1200f;
+        Camera eventCamera;
+        Canvas controlsCanvas;
+        RawImage controlsImage;
+        Texture2D controlsTex;
+        bool controlsFrench;
+
+        /// <summary>The large controls-diagram panel (shown with the Controls page).</summary>
+        public Canvas ControlsCanvas { get { return controlsCanvas; } }
+
+        void BuildControlsPanel()
+        {
+            controlsCanvas = VrUi.Panel("VR Controls Diagram", ControlsWidth, ControlsHeight, eventCamera);
+            var go = new GameObject("Diagram", typeof(RectTransform));
+            go.transform.SetParent(controlsCanvas.transform, false);
+            const float inset = 14f;      // the panel's rounded corners show round the picture
+            VrUi.Place((RectTransform)go.transform, inset, inset, ControlsWidth - 2f * inset, ControlsHeight - 2f * inset);
+            controlsImage = go.AddComponent<RawImage>();
+            controlsImage.raycastTarget = false;
+            LoadControlsPicture();
+            controlsCanvas.gameObject.SetActive(false);
+        }
+
+        void LoadControlsPicture()
+        {
+            if (controlsImage == null) return;
+            if (controlsTex != null && controlsFrench == Loc.French) return;
+            var bytes = Resources.Load<TextAsset>(Loc.French ? "EOSAT1 Controls FR" : "EOSAT1 Controls EN");
+            if (bytes == null) { controlsImage.enabled = false; return; }
+            if (controlsTex == null)
+                controlsTex = new Texture2D(2, 2, TextureFormat.RGBA32, true) { name = "EOSAT1 controls", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+            controlsImage.enabled = controlsTex.LoadImage(bytes.bytes);
+            controlsImage.texture = controlsTex;
+            controlsFrench = Loc.French;
+        }
+
+        void ShowControlsPanel(bool on)
+        {
+            if (controlsCanvas == null) return;
+            if (on) LoadControlsPicture();
+            controlsCanvas.gameObject.SetActive(on);
+        }
+
+        /// <summary>The start page shows the same controls diagram (its CONTROLS button).</summary>
+        public void SetControlsVisible(bool on) { ShowControlsPanel(on); }
+
+        // ------------------------------------------------------------------ large ground track (Info > Ground track)
+        //
+        // The same picture of the client's page as the ground-track panel on the right, but big, on its own panel
+        // where the controls diagram goes. It keeps the pictures coming even if the small panel is switched off.
+
+        Canvas trackCanvas;
+        float nextTrackRefresh;
+        RawImage trackImage;
+        TextMeshProUGUI trackTitle, trackNote, trackStatus;
+
+        /// <summary>The large ground-track panel (shown with the Ground track page).</summary>
+        public Canvas TrackCanvas { get { return trackCanvas; } }
+
+        void BuildTrackPanel()
+        {
+            const float w = ControlsWidth, h = ControlsHeight;
+            trackCanvas = VrUi.Panel("VR Ground Track (large)", w, h, eventCamera);
+            Transform t = trackCanvas.transform;
+            trackTitle = VrUi.Text(t, 40, 22, 900, 64, "", 60f, TextAlignmentOptions.Left, VrUi.TextColor, true);
+            trackStatus = VrUi.Text(t, 960, 34, w - 1000, 50, "", 34f, TextAlignmentOptions.Right, VrUi.DimTextColor);
+            const float py = 100f, ph = h - py - 26f, pw = ph * 16f / 9f;
+            float px = (w - pw) * 0.5f;
+            VrUi.Box(t, px, py, pw, ph, new Color(0.01f, 0.015f, 0.025f, 1f));
+            var go = new GameObject("Ground track picture", typeof(RectTransform));
+            go.transform.SetParent(t, false);
+            VrUi.Place((RectTransform)go.transform, px, py, pw, ph);
+            trackImage = go.AddComponent<RawImage>();
+            trackImage.raycastTarget = false;
+            trackImage.enabled = false;
+            trackNote = VrUi.Text(t, px + 80, py + ph * 0.5f - 120, pw - 160, 240, "", 46f, TextAlignmentOptions.Center, VrUi.DimTextColor);
+            trackCanvas.gameObject.SetActive(false);
+        }
+
+        void ShowTrackPanel(bool on)
+        {
+            if (trackCanvas == null) return;
+            trackCanvas.gameObject.SetActive(on);
+            if (on) RefreshTrackPanel();
+        }
+
+        void RefreshTrackPanel()
+        {
+            GroundTrackPanel gt = ui.GroundTrack;
+            if (gt == null) return;
+            if (!gt.gameObject.activeInHierarchy) gt.Tick();          // keep the pictures coming
+            Texture pic = gt.PictureTexture;
+            trackImage.texture = pic;
+            trackImage.enabled = pic != null;
+            trackNote.gameObject.SetActive(pic == null);
+            trackTitle.text = Loc.T("show_track");
+            trackStatus.text = pic != null ? gt.StatusLine : "";
+            trackNote.text = pic != null ? "" : gt.StatusLine;
         }
 
         // ------------------------------------------------------------------ open / close / pages
@@ -60,6 +168,7 @@ namespace EOSAT1
         public void SetOpen(bool open)
         {
             canvas.gameObject.SetActive(open);
+            if (!open) { ShowControlsPanel(false); ShowTrackPanel(false); }
             EventSystem es = EventSystem.current;
             if (open) Show(TabOf(page));
             else if (es != null) es.SetSelectedGameObject(null);
@@ -69,13 +178,15 @@ namespace EOSAT1
         public void Back()
         {
             if (page == Page.Recordings) Show(Page.Time);
-            else if (page == Page.Help || page == Page.DataLink || page == Page.Requests) Show(Page.Info);
+            else if (page == Page.Help || page == Page.DataLink || page == Page.Requests || page == Page.Track) Show(Page.Info);
             else SetOpen(false);
         }
 
         void Show(Page p)
         {
             page = p;
+            ShowControlsPanel(p == Page.Help && IsOpen);
+            ShowTrackPanel(p == Page.Track && IsOpen);
             foreach (KeyValuePair<Page, RectTransform> kv in pages) kv.Value.gameObject.SetActive(kv.Key == p);
             for (int i = 0; i < tabs.Length; i++) tabs[i].SetActive((int)TabOf(p) == i);
             if (p == Page.Recordings) FillRecordings();
@@ -88,7 +199,7 @@ namespace EOSAT1
         static Page TabOf(Page p)
         {
             if (p == Page.Recordings) return Page.Time;
-            if (p == Page.Help || p == Page.DataLink || p == Page.Requests) return Page.Info;
+            if (p == Page.Help || p == Page.DataLink || p == Page.Requests || p == Page.Track) return Page.Info;
             return p;
         }
 
@@ -129,11 +240,18 @@ namespace EOSAT1
             BuildRequests(NewPage(Page.Requests));
 
             focusFrame = VrUi.FocusFrame(t);
+            BuildControlsPanel();
+            BuildTrackPanel();
+            BuildTrackPage(NewPage(Page.Track));
             Relabel();
             Loc.Changed += Relabel;
         }
 
-        void OnDestroy() { Loc.Changed -= Relabel; }
+        void OnDestroy()
+        {
+            Loc.Changed -= Relabel;
+            if (controlsTex != null) Destroy(controlsTex);
+        }
 
         RectTransform NewPage(Page p)
         {
@@ -144,6 +262,7 @@ namespace EOSAT1
 
         void Relabel()
         {
+            if (controlsCanvas != null && controlsCanvas.gameObject.activeSelf) LoadControlsPicture();
             foreach (Action a in relabelers) a();
             RefreshNow();
         }
@@ -195,7 +314,7 @@ namespace EOSAT1
                     () => { if (ui.cameraRig != null) ui.cameraRig.SetView(index); });
             }
             firstControl[Page.Views] = viewButtons[0].gameObject;
-            Btn(p, 2f * (w + VrUi.Gap), h + VrUi.Gap, w, h, "recentre", () => { if (ui.cameraRig != null) ui.cameraRig.ResetView(); });
+            VrButton reset = Btn(p, 2f * (w + VrUi.Gap), h + VrUi.Gap, w, h, "recentre", () => { if (ui.cameraRig != null) ui.cameraRig.ResetView(); });
 
             TextMeshProUGUI hint = Txt(p, 0, 2f * (h + VrUi.Gap), PageW, 56f, null, VrUi.SmallText, VrUi.DimTextColor);
 
@@ -208,10 +327,21 @@ namespace EOSAT1
             VrButton moveMode = Btn(p, 0, y, PageW, 70f, null, () => ui.SmoothOrbit = !ui.SmoothOrbit, VrUi.SmallText);
             y += 78f;
             float w4 = (PageW - 3f * VrUi.Gap) / 4f;
-            Btn(p, 0, y, w4, VrUi.ButtonHeight, "move_left", () => Orbit(-1, 0));
-            Btn(p, w4 + VrUi.Gap, y, w4, VrUi.ButtonHeight, "move_right", () => Orbit(1, 0));
-            Btn(p, 2f * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, "move_up", () => Orbit(0, 1));
-            Btn(p, 3f * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, "move_down", () => Orbit(0, -1));
+            VrButton left = Btn(p, 0, y, w4, VrUi.ButtonHeight, "move_left", () => Orbit(-1, 0));
+            VrButton right = Btn(p, w4 + VrUi.Gap, y, w4, VrUi.ButtonHeight, "move_right", () => Orbit(1, 0));
+            VrButton up = Btn(p, 2f * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, "move_up", () => Orbit(0, 1));
+            VrButton down = Btn(p, 3f * (w4 + VrUi.Gap), y, w4, VrUi.ButtonHeight, "move_down", () => Orbit(0, -1));
+
+            // Stick navigation, spelled out for the rows under the views: Unity's automatic choice only reached the
+            // full-width Free move button from the middle button above it. Down from any button of the second row
+            // goes to it, down from it goes to the move buttons, and up from any move button comes back to it.
+            VrButton[] row2 = { viewButtons[3], viewButtons[4], reset };
+            VrButton[] row4 = { left, right, up, down };
+            for (int i = 0; i < row2.Length; i++)
+                Nav(row2[i], viewButtons[i], moveMode, i > 0 ? row2[i - 1] : null, i < row2.Length - 1 ? row2[i + 1] : null);
+            Nav(moveMode, row2[1], row4[0], null, null);
+            for (int i = 0; i < row4.Length; i++)
+                Nav(row4[i], moveMode, null, i > 0 ? row4[i - 1] : null, i < row4.Length - 1 ? row4[i + 1] : null);
 
             refreshers.Add(() =>
             {
@@ -222,6 +352,17 @@ namespace EOSAT1
                 dist.text = Loc.T("distance", ui.cameraRig.distance) + "     " + Loc.T("distance_stick");
                 moveMode.Label = Loc.T("move_mode", Loc.T(ui.SmoothOrbit ? "move_smooth" : "move_steps"));
             });
+        }
+
+        /// <summary>Fixed stick neighbours of one button (null = nothing that way).</summary>
+        static void Nav(VrButton b, VrButton up, VrButton down, VrButton left, VrButton right)
+        {
+            Navigation n = new Navigation { mode = Navigation.Mode.Explicit };
+            n.selectOnUp = up != null ? up.button : null;
+            n.selectOnDown = down != null ? down.button : null;
+            n.selectOnLeft = left != null ? left.button : null;
+            n.selectOnRight = right != null ? right.button : null;
+            b.button.navigation = n;
         }
 
         void Orbit(int x, int y)
@@ -350,39 +491,39 @@ namespace EOSAT1
 
         // ------------------------------------------------------------------ Info
 
+        void BuildTrackPage(RectTransform p)
+        {
+            Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "track_above", VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            firstControl[Page.Track] = back.gameObject;
+        }
+
         void BuildInfo(RectTransform p)
         {
+            // 25 Nov 2026: no "Language" label (the two buttons say it), no axis-names button, a way back to the
+            // start page, and the ground track opens the large panel instead of the PC browser
             float w3 = (PageW - 2f * VrUi.Gap) / 3f;
-            Txt(p, 0, 0, w3, VrUi.ButtonHeight, "language", VrUi.BodyText, VrUi.TextColor);
-            VrButton en = VrUi.Button(p, w3 + VrUi.Gap, 0, w3, VrUi.ButtonHeight, "English", () => { Loc.SetFrench(false); RefreshNow(); });
-            VrButton fr = VrUi.Button(p, 2f * (w3 + VrUi.Gap), 0, w3, VrUi.ButtonHeight, "Français", () => { Loc.SetFrench(true); RefreshNow(); });
+            VrButton en = VrUi.Button(p, 0, 0, w3, VrUi.ButtonHeight, "English", () => { Loc.SetFrench(false); RefreshNow(); });
+            VrButton fr = VrUi.Button(p, w3 + VrUi.Gap, 0, w3, VrUi.ButtonHeight, "Français", () => { Loc.SetFrench(true); RefreshNow(); });
+            Btn(p, 2f * (w3 + VrUi.Gap), 0, w3, VrUi.ButtonHeight, "home_return", () => ui.ShowHome(), VrUi.SmallText);
             firstControl[Page.Info] = en.gameObject;
 
             float y = VrUi.ButtonHeight + VrUi.Gap;
             Btn(p, 0, y, w3, VrUi.ButtonHeight, "help", () => Show(Page.Help));
             Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "data_link", () => Show(Page.DataLink));
+            Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "track_open", () => Show(Page.Track), VrUi.SmallText);
 
-            // axis names: the client's frame (18 Nov 2026) by default; the ICD's names one press away (saved for next time)
-            y += VrUi.ButtonHeight + VrUi.Gap;
-            VrButton axes = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () =>
-            {
-                bool icd = AxisConvention.Display != AxisConvention.Kind.Icd;
-                AxisConvention.Use(icd ? AxisConvention.Kind.Icd : AxisConvention.Kind.Client);
-                AppSettings.Current.axes = icd ? "icd" : "client";
-                AppSettings.Current.Save();
-            }, VrUi.SmallText);
             // graphics preset for weaker laptops (task D): High -> Medium -> Low -> High, saved
-            VrButton quality = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, null, () =>
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            VrButton quality = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () =>
             {
                 if (QualityManager.Instance != null) QualityManager.Instance.Cycle();
             }, VrUi.SmallText);
-            VrButton requests = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
-
-            // the optional channels (client, 18 Nov 2026) and the client's ground track
+            VrButton requests = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
+            // the optional channels (client, 18 Nov 2026)
+            VrButton fd = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => ui.viz.RequestsOn = !ui.viz.RequestsOn, VrUi.SmallText);
             y += VrUi.ButtonHeight + VrUi.Gap;
-            VrButton fd = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () => ui.viz.RequestsOn = !ui.viz.RequestsOn, VrUi.SmallText);
-            VrButton power = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, null, () => ui.viz.PowerOn = !ui.viz.PowerOn, VrUi.SmallText);
-            Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "track_open", () => { if (ui.GroundTrack != null) ui.GroundTrack.OpenInBrowser(); }, VrUi.SmallText);
+            VrButton power = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () => ui.viz.PowerOn = !ui.viz.PowerOn, VrUi.SmallText);
 
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
@@ -393,7 +534,6 @@ namespace EOSAT1
                 if (page != Page.Info) return;
                 en.SetActive(!Loc.French);
                 fr.SetActive(Loc.French);
-                axes.Label = Loc.T("axes_btn", Loc.T(AxisConvention.Display == AxisConvention.Kind.Icd ? "axes_icd" : "axes_client"));
                 QualityManager qm = QualityManager.Instance;
                 quality.Label = qm == null ? Loc.T("quality_btn", "-")
                     : Loc.T("quality_btn", Loc.T("quality_" + QualityManager.Name(qm.Current))) + (qm.Auto ? " " + Loc.T("quality_auto") : "");
@@ -408,7 +548,6 @@ namespace EOSAT1
                 IFrameSource src = ui.viz.Source;
                 if (src != null)
                     sb.AppendLine(Loc.T("dl_now", src.Description) + "  -  " + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected"));
-                sb.AppendLine(Loc.T("axes_named", AxisConvention.Name));
                 if (ui.viz.FrameLooksFlipped) sb.AppendLine(Loc.T("frame_flipped"));
                 sb.AppendLine(NetworkLine());
                 if (AppInfo.LogFolderIsFallback) sb.AppendLine(Loc.T("logs_fallback", AppInfo.LogFolder));
@@ -423,10 +562,9 @@ namespace EOSAT1
 
         void BuildHelp(RectTransform p)
         {
-            TextMeshProUGUI help = Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "help_text", 27f, VrUi.TextColor, TextAlignmentOptions.TopLeft);
-            help.enableAutoSizing = true;          // the French lines are longer: shrink a little rather than overflow
-            help.fontSizeMin = 20f;
-            help.fontSizeMax = 27f;
+            // the controls themselves are the picture on the large panel above the menu (BuildControlsPanel)
+            // (the large ground track page, BuildTrackPage, works the same way)
+            Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "help_above", VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
             VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
             firstControl[Page.Help] = back.gameObject;
         }
@@ -763,6 +901,8 @@ namespace EOSAT1
                 nextRefresh = Time.unscaledTime + 0.1f;
                 foreach (Action a in refreshers) a();
             }
+
+            if (page == Page.Track && Time.unscaledTime >= nextTrackRefresh) { nextTrackRefresh = Time.unscaledTime + 0.5f; RefreshTrackPanel(); }
 
             // the highlight frame follows the control selected with the stick
             EventSystem es = EventSystem.current;

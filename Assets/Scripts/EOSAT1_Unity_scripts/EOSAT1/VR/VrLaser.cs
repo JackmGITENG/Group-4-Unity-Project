@@ -29,7 +29,7 @@ namespace EOSAT1
         public float maxLength = 10f;
 
         public void Update(Transform hand, LineRenderer ray, float drawLength, bool pressed, bool held,
-            IList<Canvas> panels, Canvas menu)
+            IList<Canvas> panels, IList<Canvas> highlightIn)
         {
             if (hand == null || !hand.gameObject.activeInHierarchy)
             {
@@ -71,13 +71,14 @@ namespace EOSAT1
 
             if (ray != null) ray.SetPosition(1, Vector3.forward * (hitPanel ? best : drawLength));
 
-            // hover: in the menu the laser moves the same highlight as the right stick
+            // hover: in the menu (and on the start page) the laser moves the same highlight as the right stick
             if (target != hovered)
             {
                 hovered = target;
                 EventSystem es = EventSystem.current;
-                if (hovered != null && menu != null && es != null && hovered.transform.IsChildOf(menu.transform))
-                    es.SetSelectedGameObject(hovered.gameObject);
+                if (hovered != null && es != null && highlightIn != null)
+                    foreach (Canvas c in highlightIn)
+                        if (c != null && hovered.transform.IsChildOf(c.transform)) { es.SetSelectedGameObject(hovered.gameObject); break; }
             }
 
             // trigger: press what the laser is on; a slider follows the ray while the trigger is held

@@ -246,6 +246,29 @@ namespace EOSAT1
             // ---- info page
             { "language",    new[] { "Language", "Langue" } },
             { "help",        new[] { "Controls", "Commandes" } },
+            // ---- start page (25 Nov 2026)
+            { "home_sub",       new[] { "Mission visualization in VR", "Visualisation de mission en RV" } },
+            { "home_start",     new[] { "START", "DÉMARRER" } },
+            { "home_controls",  new[] { "CONTROLS", "COMMANDES" } },
+            { "home_tutorial",  new[] { "TUTORIAL", "TUTORIEL" } },
+            { "home_mission",   new[] { "MISSION", "MISSION" } },
+            { "home_return",    new[] { "Return to home", "Retour à l'accueil" } },
+            { "home_tutorial_title", new[] { "Tutorial", "Tutoriel" } },
+            { "home_mission_title",  new[] { "Mission", "Mission" } },
+            { "home_mission_text",   new[] {
+                "Students and instructors learning mission operations cannot readily see EOSAT-1's orientation, its position over the Earth or whether it is in sunlight, because the SMO Suite shows only numbers.\n\n" +
+                "This VR visualization makes the spacecraft's status clear at a glance: its attitude, where it is relative to the Earth and the Sun, eclipse, and whether its solar wings and antenna are deployed, all from the simulator's live telemetry.",
+                "Les étudiants et les instructeurs qui apprennent les opérations de mission ne voient pas facilement l'orientation d'EOSAT-1, sa position au-dessus de la Terre ni s'il est au soleil, car la suite SMO n'affiche que des chiffres.\n\n" +
+                "Cette visualisation en réalité virtuelle rend l'état du satellite clair d'un coup d'œil : son attitude, sa position par rapport à la Terre et au Soleil, l'éclipse, et le déploiement de ses panneaux solaires et de son antenne, à partir de la télémétrie en direct du simulateur." } },
+            { "home_mission_team",   new[] { "Team Artemis3-GP4  \u00b7  GNG1103  \u00b7  University of Ottawa", "Équipe Artemis3-GP4  \u00b7  GNG1103  \u00b7  Université d'Ottawa" } },
+            { "tut_play",       new[] { "Play", "Lecture" } },
+            { "tut_pause",      new[] { "Pause", "Pause" } },
+            { "tut_restart",    new[] { "Restart", "Recommencer" } },
+            { "tut_missing",    new[] { "The tutorial video is coming soon.\n\n(Put {0} in Assets/StreamingAssets.)", "La vidéo du tutoriel arrive bientôt.\n\n(Placez {0} dans Assets/StreamingAssets.)" } },
+            { "menu_hint",      new[] { "Y  \u00b7  open menu", "Y  \u00b7  ouvrir le menu" } },
+            { "track_above",    new[] { "The ground track is shown above, larger.\n\nPress B, or Back below, to return.", "La trace au sol est affichée au-dessus, en plus grand.\n\nAppuyez sur B, ou Retour ci-dessous, pour revenir." } },
+            { "help_above",  new[] { "The controls are shown above.\n\nPress B, or Back below, to return.\n\nPC keyboard: Tab opens and closes this menu.",
+                                     "Les commandes sont affichées au-dessus.\n\nAppuyez sur B, ou Retour ci-dessous, pour revenir.\n\nClavier du PC : Tab ouvre et ferme ce menu." } },
             { "data_link",   new[] { "Data link", "Lien de données" } },
             { "performance", new[] { "Frame-rate test", "Test de fluidité" } },
             { "perf_start",  new[] { "Start 10-minute test", "Lancer le test de 10 min" } },
