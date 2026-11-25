@@ -23,8 +23,10 @@ namespace EOSAT1
     /// </summary>
     public class GroundTrackPanel : MonoBehaviour
     {
-        public const float Width = 720f, Height = 520f;
-        const float PicX = 24f, PicY = 132f, PicW = Width - 48f, PicH = (Width - 48f) * 9f / 16f - 2f;
+        // wider than before (720 px) so the picture of the page is easier to read (24 Nov 2026)
+        public const float Width = 960f;
+        const float PicX = 24f, PicY = 112f, PicW = Width - 48f, PicH = (Width - 48f) * 9f / 16f;
+        public const float Height = PicY + PicH + 22f;
         const int ShotW = 1280, ShotH = 720;
         const int ShotTimeoutMs = 45000;
 
@@ -59,7 +61,7 @@ namespace EOSAT1
             p.title.fontSizeMin = 28f;
             p.title.fontSizeMax = VrUi.TitleText;
             p.openButton = VrUi.Button(c.transform, Width - 24 - 260, 14, 260, 64, "", () => p.OpenInBrowser(), VrUi.SmallText);
-            p.text = VrUi.Text(c.transform, 24, 78, Width - 48, 54, "", 22f, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
+            p.text = VrUi.Text(c.transform, 24, 78, Width - 48, 54, "", VrUi.LabelText, TextAlignmentOptions.TopLeft, VrUi.DimTextColor);
 
             p.pictureBox = VrUi.Box(c.transform, PicX, PicY, PicW, PicH, new Color(0.01f, 0.015f, 0.025f, 1f));
             var go = new GameObject("Ground track picture", typeof(RectTransform));
@@ -100,6 +102,14 @@ namespace EOSAT1
             openButton.Label = Loc.T("track_open");
             openButton.SetDisabled(url.Length == 0);
             if (url.Length == 0) { text.text = Loc.T("track_waiting"); return; }
+            // with a picture on the panel, the picture is the content: just one small line about when it was taken,
+            // and no "open in browser" button (no use inside the headset)
+            openButton.gameObject.SetActive(!snap);
+            if (snap && pictureTex != null && picture.enabled && shotError == null)
+            {
+                text.text = Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds);
+                return;
+            }
             string line2 = !AppSettings.Current.groundTrackSnapshot ? Loc.T("track_live_only")
                 : shotError != null ? Loc.T("track_snap_fail", shotError)
                 : shotWhen.Length > 0 ? Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds)
@@ -160,14 +170,15 @@ namespace EOSAT1
                 if (edge == null) { shotError = "Microsoft Edge not found"; return; }
                 string folder = Path.Combine(Application.temporaryCachePath, "groundtrack");
                 string url = Url;
+                float zoom = Mathf.Clamp(st.groundTrackZoom, 1f, 2f);
                 shotRunning = true;
-                worker = new Thread(() => TakeShot(edge, folder, url)) { IsBackground = true, Name = "EOSAT1-GroundTrackShot" };
+                worker = new Thread(() => TakeShot(edge, folder, url, zoom)) { IsBackground = true, Name = "EOSAT1-GroundTrackShot" };
                 worker.Start();
             }
         }
 
         /// <summary>Background thread: one headless Edge run that writes a PNG of the page.</summary>
-        void TakeShot(string edge, string folder, string url)
+        void TakeShot(string edge, string folder, string url, float zoom)
         {
             try
             {
@@ -178,8 +189,11 @@ namespace EOSAT1
                 var psi = new ProcessStartInfo
                 {
                     FileName = edge,
+                    // zoom: the page is laid out in a smaller window and drawn at 'zoom' times the resolution, so the
+                    // picture stays about 1280 x 720 but its text and map come out 'zoom' times bigger
                     Arguments = "--headless=new --disable-gpu --hide-scrollbars --no-first-run --no-default-browser-check"
-                        + " --user-data-dir=\"" + profile + "\" --window-size=" + ShotW + "," + ShotH
+                        + " --force-device-scale-factor=" + zoom.ToString("0.##", CultureInfo.InvariantCulture)
+                        + " --user-data-dir=\"" + profile + "\" --window-size=" + Mathf.RoundToInt(ShotW / zoom) + "," + Mathf.RoundToInt(ShotH / zoom)
                         + " --virtual-time-budget=10000 --screenshot=\"" + png + "\" \"" + url + "\"",
                     UseShellExecute = false,
                     CreateNoWindow = true,

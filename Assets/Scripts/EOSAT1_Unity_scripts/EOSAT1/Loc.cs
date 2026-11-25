@@ -32,9 +32,31 @@ namespace EOSAT1
         public static string T(string key)
         {
             string[] v;
+            if (VrLook.Current.shortWording && Short.TryGetValue(key, out v)) return French ? v[1] : v[0];
             if (Table.TryGetValue(key, out v)) return French ? v[1] : v[0];
             return key;
         }
+
+        /// <summary>
+        /// Shorter wording for the panels (24 Nov 2026), used while "Short wording" is on in the look settings
+        /// (Assets/Resources/EOSAT1 VR Look). Same meaning in fewer words; the full texts in Table stay as they were
+        /// and come back when the switch is off. Menu tab names are never shortened. To change one text, edit it here.
+        /// </summary>
+        static readonly Dictionary<string, string[]> Short = new Dictionary<string, string[]>
+        {
+            { "plot_title",      new[] { "Spin rate  \u00b7  deg/s", "Rotation  \u00b7  deg/s" } },
+            { "plot_units",      new[] { "from the data", "selon les données" } },
+            { "plot_window",     new[] { "last {0:0} s", "{0:0} dernières s" } },
+            { "st_wing_power",   new[] { "{0:0.0} W", "{0:0.0} W" } },
+            { "st_power_val",    new[] { "{0:0.0} W made  \u00b7  {1:0.0} W used", "{0:0.0} W produits  \u00b7  {1:0.0} W consommés" } },
+            { "move_mode",       new[] { "Free move:  {0}", "Déplacement libre :  {0}" } },
+            { "distance_stick",  new[] { "(left stick)", "(manche gauche)" } },
+            { "view_3_hint",     new[] { "Left stick: move round the spacecraft", "Manche gauche : tourner autour du satellite" } },
+            { "track_ready",     new[] { "Client's ground track (live sim only):", "Trace au sol du client (direct seulement) :" } },
+            { "track_live_only", new[] { "Shown here while the live simulation runs.", "Affichée ici pendant la simulation en direct." } },
+            { "track_snap_wait", new[] { "Loading the page...", "Chargement de la page..." } },
+            { "track_snap_at",   new[] { "Updated {0}  \u00b7  every {1} s", "Mise à jour {0}  \u00b7  toutes les {1} s" } },
+        };
 
         public static string T(string key, params object[] args)
         {

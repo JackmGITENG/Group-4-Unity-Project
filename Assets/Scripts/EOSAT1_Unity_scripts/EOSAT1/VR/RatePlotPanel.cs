@@ -96,23 +96,23 @@ namespace EOSAT1
             graph = go.AddComponent<LineGraph>();
             graph.raycastTarget = false;
 
-            axisTop = VrUi.Text(t, 4, PlotY - 16, PlotX - 12, 34, "", VrUi.SmallText - 2f, TextAlignmentOptions.Right, VrUi.DimTextColor);
-            axisMid = VrUi.Text(t, 4, PlotY + PlotH * 0.5f - 17, PlotX - 12, 34, "", VrUi.SmallText - 2f, TextAlignmentOptions.Right, VrUi.DimTextColor);
-            axisBottom = VrUi.Text(t, 4, PlotY + PlotH - 18, PlotX - 12, 34, "", VrUi.SmallText - 2f, TextAlignmentOptions.Right, VrUi.DimTextColor);
-            timeLabel = VrUi.Text(t, PlotX, PlotY + PlotH + 4, PlotW, 34, "", VrUi.SmallText, TextAlignmentOptions.Right, VrUi.DimTextColor);
+            axisTop = VrUi.Text(t, 4, PlotY - 16, PlotX - 12, 34, "", VrUi.LabelText, TextAlignmentOptions.Right, VrUi.DimTextColor);
+            axisMid = VrUi.Text(t, 4, PlotY + PlotH * 0.5f - 17, PlotX - 12, 34, "", VrUi.LabelText, TextAlignmentOptions.Right, VrUi.DimTextColor);
+            axisBottom = VrUi.Text(t, 4, PlotY + PlotH - 18, PlotX - 12, 34, "", VrUi.LabelText, TextAlignmentOptions.Right, VrUi.DimTextColor);
+            timeLabel = VrUi.Text(t, PlotX, PlotY + PlotH + 4, PlotW, 34, "", VrUi.LabelText, TextAlignmentOptions.Right, VrUi.DimTextColor);
 
             // large numbers, one column per axis, in the axis colour
             float colW = (Width - 48f) / 3f;
             for (int i = 0; i < 3; i++)
             {
                 axisName[i] = VrUi.Text(t, 24 + i * colW, ReadY, colW - 8, 34, "", VrUi.SmallText, TextAlignmentOptions.Left, VrUi.TextColor, true);
-                axisValue[i] = VrUi.Text(t, 24 + i * colW, ReadY + 34, colW - 8, 60, "", 48f, TextAlignmentOptions.Left, VrUi.TextColor, true);
+                axisValue[i] = VrUi.Text(t, 24 + i * colW, ReadY + 34, colW - 8, 60, "", VrUi.ValueText, TextAlignmentOptions.Left, VrUi.TextColor, true);
                 axisValue[i].enableAutoSizing = true;
                 axisValue[i].fontSizeMin = 32f;
-                axisValue[i].fontSizeMax = 48f;
+                axisValue[i].fontSizeMax = VrUi.ValueText;
                 axisValue[i].textWrappingMode = TextWrappingModes.NoWrap;
             }
-            total = VrUi.Text(t, 24, ReadY + 100, Width - 48, 40, "", VrUi.SmallText, TextAlignmentOptions.Left, VrUi.DimTextColor);
+            total = VrUi.Text(t, 24, ReadY + 100, Width - 48, 40, "", VrUi.LabelText, TextAlignmentOptions.Left, VrUi.DimTextColor);
 
             empty = VrUi.Text(t, 40, PlotY + 20, Width - 80, Height - PlotY - 60, "", VrUi.BodyText, TextAlignmentOptions.Center, VrUi.DimTextColor);
             ReadoutText = "";
@@ -240,16 +240,16 @@ namespace EOSAT1
             axisMid.text = (0.5f * (min + max)).ToString(fmt, inv);
             axisBottom.text = min.ToString(fmt, inv);
 
-            graph.AddHorizontal(0.5f, new Color(0.2f, 0.22f, 0.25f, 1f), 1.5f);
-            graph.AddHorizontal(0.25f, new Color(0.2f, 0.22f, 0.25f, 1f), 1.5f);
-            graph.AddHorizontal(0.75f, new Color(0.2f, 0.22f, 0.25f, 1f), 1.5f);
+            graph.AddHorizontal(0.5f, new Color(0.2f, 0.22f, 0.25f, 1f), 2f);
+            graph.AddHorizontal(0.25f, new Color(0.2f, 0.22f, 0.25f, 1f), 2f);
+            graph.AddHorizontal(0.75f, new Color(0.2f, 0.22f, 0.25f, 1f), 2f);
             if (min < 0f && max > 0f)
-                graph.AddHorizontal((0f - min) / (max - min), new Color(0.45f, 0.48f, 0.52f, 1f), 2.5f);   // the zero line, when in view
+                graph.AddHorizontal((0f - min) / (max - min), new Color(0.45f, 0.48f, 0.52f, 1f), 3f);   // the zero line, when in view
 
             Color totalColor = VrUi.TextColor;
             for (int line = 3; line >= 0; line--)      // total first, so the three axes are drawn on top of it
             {
-                List<Vector2> pts = graph.BeginLine(line == 3 ? totalColor : arrows[line].Color, line == 3 ? 3f : 4.5f);
+                List<Vector2> pts = graph.BeginLine(line == 3 ? totalColor : arrows[line].Color, line == 3 ? 4f : 5f);
                 for (int i = first; i < samples.Count; i++)
                 {
                     Sample s = samples[i];
@@ -288,14 +288,22 @@ namespace EOSAT1
 
     /// <summary>
     /// A UI element that draws straight-line plots. Points are given in 0..1 across and up the element's rect.
-    /// The mesh is only rebuilt when SetVerticesDirty is called (when new data arrives), never every frame.
+    ///
+    /// The lines are drawn into a small texture (one texel per panel pixel) that is shown like a picture
+    /// (24 Nov 2026). The earlier version built its own UI mesh, and in the headset nothing of it ever showed:
+    /// the plot box stayed black and the 2D orbit view had no ellipse. A textured quad is the same thing every
+    /// Image on the panels is, so it shows wherever they do.
+    /// The texture is only redrawn when SetVerticesDirty is called (when new data arrives), never every frame.
     /// </summary>
-    public class LineGraph : MaskableGraphic
+    public class LineGraph : RawImage
     {
-        class Line { public readonly List<Vector2> Points = new List<Vector2>(512); public Color Color; public float Width; }
+        class Line { public readonly List<Vector2> Points = new List<Vector2>(512); public Color32 Color; public float Width; }
 
         readonly List<Line> lines = new List<Line>();
         int used;
+        Texture2D tex;
+        Color32[] pixels;
+        bool drawing;
 
         public void Clear() { used = 0; }
 
@@ -316,33 +324,66 @@ namespace EOSAT1
             p.Add(new Vector2(1f, y01));
         }
 
-        protected override void OnPopulateMesh(VertexHelper vh)
+        public override void SetVerticesDirty()
         {
-            vh.Clear();
+            if (!drawing) Draw();
+            base.SetVerticesDirty();
+        }
+
+        void Draw()
+        {
             Rect r = rectTransform.rect;
-            UIVertex v = UIVertex.simpleVert;
+            int w = Mathf.RoundToInt(r.width), h = Mathf.RoundToInt(r.height);
+            if (w < 2 || h < 2) return;
+            drawing = true;
+            if (tex == null || tex.width != w || tex.height != h)
+            {
+                if (tex != null) Destroy(tex);
+                tex = new Texture2D(w, h, TextureFormat.RGBA32, false) { name = "LineGraph", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                pixels = new Color32[w * h];
+                texture = tex;
+            }
+            System.Array.Clear(pixels, 0, pixels.Length);   // transparent: the box behind shows through
             for (int li = 0; li < used; li++)
             {
                 Line l = lines[li];
-                v.color = l.Color;
-                float half = l.Width * 0.5f;
+                float rad = Mathf.Max(0.75f, l.Width * 0.5f);
                 for (int i = 0; i + 1 < l.Points.Count; i++)
                 {
-                    Vector2 a = new Vector2(r.xMin + l.Points[i].x * r.width, r.yMin + l.Points[i].y * r.height);
-                    Vector2 b = new Vector2(r.xMin + l.Points[i + 1].x * r.width, r.yMin + l.Points[i + 1].y * r.height);
-                    Vector2 d = b - a;
-                    float len = d.magnitude;
-                    if (len < 1e-4f) continue;
-                    Vector2 n = new Vector2(-d.y, d.x) / len * half;
-                    int idx = vh.currentVertCount;
-                    v.position = a + n; vh.AddVert(v);
-                    v.position = a - n; vh.AddVert(v);
-                    v.position = b + n; vh.AddVert(v);
-                    v.position = b - n; vh.AddVert(v);
-                    vh.AddTriangle(idx, idx + 2, idx + 1);
-                    vh.AddTriangle(idx + 1, idx + 2, idx + 3);
+                    Vector2 a = new Vector2(l.Points[i].x * (w - 1), l.Points[i].y * (h - 1));
+                    Vector2 b = new Vector2(l.Points[i + 1].x * (w - 1), l.Points[i + 1].y * (h - 1));
+                    int steps = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b) * 2f));
+                    for (int k = 0; k <= steps; k++) Dot(Vector2.Lerp(a, b, (float)k / steps), rad, l.Color, w, h);
                 }
             }
+            tex.SetPixels32(pixels);
+            tex.Apply(false);
+            drawing = false;
+        }
+
+        void Dot(Vector2 c, float rad, Color32 col, int w, int h)
+        {
+            int x0 = Mathf.Max(0, Mathf.FloorToInt(c.x - rad)), x1 = Mathf.Min(w - 1, Mathf.CeilToInt(c.x + rad));
+            int y0 = Mathf.Max(0, Mathf.FloorToInt(c.y - rad)), y1 = Mathf.Min(h - 1, Mathf.CeilToInt(c.y + rad));
+            float r2 = rad * rad;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    float dx = x - c.x, dy = y - c.y;
+                    if (dx * dx + dy * dy <= r2) pixels[y * w + x] = col;
+                }
+        }
+
+        protected override void OnPopulateMesh(VertexHelper vh)
+        {
+            if (tex == null) { vh.Clear(); return; }   // nothing drawn yet: show nothing, not a white box
+            base.OnPopulateMesh(vh);
+        }
+
+        protected override void OnDestroy()
+        {
+            if (tex != null) Destroy(tex);
+            base.OnDestroy();
         }
     }
 }

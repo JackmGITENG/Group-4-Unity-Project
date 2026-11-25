@@ -56,8 +56,10 @@ namespace EOSAT1
         [Tooltip("The client's ground track web page (live sim only).")]
         public string groundTrackUrl = ClientGroundTrackUrl;
         [Tooltip("Show a picture of the ground track page on the headset panel, refreshed every groundTrackSnapshotSeconds (needs Microsoft Edge). Off = open it in the PC browser only.")]
-        public bool groundTrackSnapshot = false;
+        public bool groundTrackSnapshot = true;     // on by default since 24 Nov 2026: the browser is no use inside the headset
         public int groundTrackSnapshotSeconds = 15;
+        [Tooltip("Ground-track picture zoom (1 to 2): the page's text and map are drawn this many times bigger in the picture. 1 = the whole page as before; too high may cut off the right side of the page.")]
+        public float groundTrackZoom = 1.3f;
         [Tooltip("\"en\" or \"fr\"")]
         public string language = "en";
         [Tooltip("Team name sent in the status line and in requests (max 32 characters). Empty = the name set in the scene.")]

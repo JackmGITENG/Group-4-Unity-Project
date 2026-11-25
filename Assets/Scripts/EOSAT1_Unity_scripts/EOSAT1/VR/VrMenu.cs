@@ -322,7 +322,6 @@ namespace EOSAT1
                 ("show_plot",       () => ui.ShowPlot,        v => ui.SetShowPlot(v)),
                 ("show_stars",      () => ui.ShowStars,       v => ui.SetShowStars(v)),
                 ("show_track",      () => ui.ShowGroundTrack, v => ui.SetShowGroundTrack(v)),
-                ("show_orbit2d",    () => ui.ShowOrbitMap,    v => ui.SetShowOrbitMap(v)),
                 ("show_mission",    () => ui.ShowMissionData, v => ui.SetShowMissionData(v)),
             };
             var buttons = new VrButton[items.Count];
@@ -362,7 +361,6 @@ namespace EOSAT1
             float y = VrUi.ButtonHeight + VrUi.Gap;
             Btn(p, 0, y, w3, VrUi.ButtonHeight, "help", () => Show(Page.Help));
             Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "data_link", () => Show(Page.DataLink));
-            VrButton perf = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => { if (ui.perf != null && !ui.perf.Running) ui.perf.StartRun(600f); });
 
             // axis names: the client's frame (18 Nov 2026) by default; the ICD's names one press away (saved for next time)
             y += VrUi.ButtonHeight + VrUi.Gap;
@@ -395,9 +393,6 @@ namespace EOSAT1
                 if (page != Page.Info) return;
                 en.SetActive(!Loc.French);
                 fr.SetActive(Loc.French);
-                PerfRecorder pr = ui.perf;
-                perf.Label = pr != null && pr.Running ? Loc.T("perf_running", pr.Elapsed, pr.Duration) : Loc.T("perf_start");
-                perf.SetActive(pr != null && pr.Running);
                 axes.Label = Loc.T("axes_btn", Loc.T(AxisConvention.Display == AxisConvention.Kind.Icd ? "axes_icd" : "axes_client"));
                 QualityManager qm = QualityManager.Instance;
                 quality.Label = qm == null ? Loc.T("quality_btn", "-")
@@ -422,7 +417,6 @@ namespace EOSAT1
                 if (xr != null) sb.AppendLine(xr.CurrentMode + ": " + xr.ModeNote);
                 string controllers = VrInput.ControllerSummary();
                 if (XrSession.HeadsetLike) sb.AppendLine(controllers.Length > 0 ? Loc.T("controllers", controllers) : Loc.T("controllers_none"));
-                if (pr != null && !pr.Running && !string.IsNullOrEmpty(pr.LastReport)) sb.AppendLine(Loc.T("perf_done"));
                 info.text = sb.ToString();
             });
         }
