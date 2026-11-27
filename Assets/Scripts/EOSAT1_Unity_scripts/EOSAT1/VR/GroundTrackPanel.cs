@@ -41,7 +41,8 @@ namespace EOSAT1
         Thread worker;
         volatile bool shotRunning;
         volatile string shotReadyPath;
-        volatile string shotError;
+        volatile string shotError;        // a Loc key (track_r_...) saying why there is no picture; null = fine
+        volatile string shotDetail;       // the value for that text (HTTP code, seconds, message)
         float nextShotAt;
         string shotWhen = "";
 
@@ -90,8 +91,11 @@ namespace EOSAT1
             if (pictureTex != null) Destroy(pictureTex);
         }
 
-        void Refresh()
+        /// <summary>Redraw the texts (also after the picture was switched on or off in the menu).</summary>
+        public void Refresh()
         {
+            if (text == null) return;
+            if (!AppSettings.Current.groundTrackSnapshot) { shotError = null; nextShotAt = 0f; }
             string url = Url;
             // the picture area only exists when snapshots are on; otherwise the text gets the whole panel
             bool snap = AppSettings.Current.groundTrackSnapshot;
@@ -114,8 +118,8 @@ namespace EOSAT1
                 text.text = Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds);
                 return;
             }
-            string line2 = !AppSettings.Current.groundTrackSnapshot ? Loc.T("track_live_only")
-                : shotError != null ? Loc.T("track_snap_fail", shotError)
+            string line2 = !AppSettings.Current.groundTrackSnapshot ? Loc.T("track_r_off")
+                : shotError != null ? ReasonText()
                 : shotWhen.Length > 0 ? Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds)
                 : Loc.T("track_snap_wait");
             text.text = Loc.T("track_ready") + " " + url + "\n" + line2;
@@ -136,6 +140,32 @@ namespace EOSAT1
         }
 
         void Update() { Tick(); }
+
+
+        /// <summary>The reason there is no picture, in plain words (EN / FR).</summary>
+        string ReasonText()
+        {
+            string key = shotError;
+            if (key == null) return "";
+            return Loc.T("track_snap_fail", key.StartsWith("track_r_") ? Loc.T(key, shotDetail ?? "") : key);
+        }
+
+        /// <summary>The reason code of the last failed picture (a Loc key such as track_r_noedge), null when fine. For tests.</summary>
+        public string FailReason { get { return shotError; } }
+
+        string loggedReason;
+        VizController viz;
+
+        /// <summary>Each new reason goes once into the events file (vr_logs/events_*.txt) and the Unity log.</summary>
+        void LogReason()
+        {
+            string r = shotError == null ? null : shotError + (string.IsNullOrEmpty(shotDetail) ? "" : " (" + shotDetail + ")");
+            if (r == loggedReason) return;
+            loggedReason = r;
+            string line = r == null ? "ground track picture OK" : "ground track picture failed: " + r;
+            if (viz == null) viz = FindAnyObjectByType<VizController>();
+            if (viz != null) viz.LogNote(line); else UnityEngine.Debug.Log("EOSAT1 " + line);
+        }
 
         /// <summary>One step of the picture loop. The large view calls it while this panel is switched off.</summary>
         public void Tick()
@@ -159,39 +189,53 @@ namespace EOSAT1
                         shotWhen = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
                         LastMessage = Loc.T("track_snap_at", shotWhen, st.groundTrackSnapshotSeconds);
                     }
+                    else { shotDetail = ""; shotError = "track_r_nopic"; }
                 }
-                catch (Exception e) { shotError = e.Message; }
+                catch (Exception e) { shotDetail = e.Message; shotError = "track_r_other"; }
+                LogReason();
                 Refresh();
             }
-            else if (shotError != null && !shotRunning && LastMessage != Loc.T("track_snap_fail", shotError))
+            else if (shotError != null && !shotRunning && LastMessage != ReasonText())
             {
-                LastMessage = Loc.T("track_snap_fail", shotError);
+                LastMessage = ReasonText();
+                LogReason();
                 Refresh();
             }
 
-            // the next picture, only while the panel is shown
+            // the next picture, only while the panel is shown; all the slow work (finding Edge, asking the website,
+            // running Edge) happens on the worker thread, never here
             if (!shotRunning && Time.unscaledTime >= nextShotAt)
             {
                 nextShotAt = Time.unscaledTime + Mathf.Max(5, st.groundTrackSnapshotSeconds);
-                string edge = FindEdge();
-                if (edge == null) { shotError = "Microsoft Edge not found"; return; }
                 string folder = Path.Combine(Application.temporaryCachePath, "groundtrack");
                 string url = Url;
                 float zoom = Mathf.Clamp(st.groundTrackZoom, 1f, 2f);
                 shotRunning = true;
-                worker = new Thread(() => TakeShot(edge, folder, url, zoom)) { IsBackground = true, Name = "EOSAT1-GroundTrackShot" };
+                worker = new Thread(() => TakeShot(folder, url, zoom)) { IsBackground = true, Name = "EOSAT1-GroundTrackShot" };
                 worker.Start();
             }
         }
 
-        /// <summary>Background thread: one headless Edge run that writes a PNG of the page.</summary>
-        void TakeShot(string edge, string folder, string url, float zoom)
+        static int profileRun;             // a new Edge profile folder after a run that had to be stopped
+
+        void Fail(string key, string detail) { shotDetail = detail ?? ""; shotError = key; }
+
+        /// <summary>Background thread: find Edge, check the website answers, then one headless Edge run that writes a PNG.</summary>
+        void TakeShot(string folder, string url, float zoom)
         {
             try
             {
+                string edge = FindEdge();
+                if (edge == null) { Fail("track_r_noedge", ""); return; }
+
+                // ask the website first: a clear reason when there is no internet or the site is down
+                string site = CheckSite(url);
+                if (site != null) return;
+
                 Directory.CreateDirectory(folder);
                 string png = Path.Combine(folder, "track.png");
-                string profile = Path.Combine(folder, "edge-profile");     // its own profile: never the user's browser
+                // its own profile: never the user's browser. A new folder after a stopped run (a stuck Edge can keep the old one locked).
+                string profile = Path.Combine(folder, "edge-profile" + (profileRun == 0 ? "" : "-" + profileRun));
                 if (File.Exists(png)) File.Delete(png);
                 var psi = new ProcessStartInfo
                 {
@@ -209,32 +253,141 @@ namespace EOSAT1
                 };
                 using (Process pr = Process.Start(psi))
                 {
+                    if (pr == null) { Fail("track_r_noedge", ""); return; }
                     pr.StandardOutput.ReadToEndAsync();
                     pr.StandardError.ReadToEndAsync();
-                    if (!pr.WaitForExit(ShotTimeoutMs)) { try { pr.Kill(); } catch { } throw new TimeoutException("the page took too long"); }
+                    if (!pr.WaitForExit(ShotTimeoutMs))
+                    {
+                        KillTree(pr);
+                        profileRun++;
+                        Fail("track_r_timeout", (ShotTimeoutMs / 1000).ToString(CultureInfo.InvariantCulture));
+                        return;
+                    }
                 }
-                if (!File.Exists(png)) throw new IOException("Edge made no picture (is the live sim running?)");
+                if (!File.Exists(png)) { Fail("track_r_nopic", ""); return; }
                 shotError = null;
+                shotDetail = null;
                 shotReadyPath = png;
             }
-            catch (Exception e) { shotError = e.Message; }
+            catch (Exception e) { Fail("track_r_other", e.Message); }
             finally { shotRunning = false; }
         }
 
+        /// <summary>Null when the page answers; otherwise records the reason and returns it.</summary>
+        string CheckSite(string url)
+        {
+            try
+            {
+                var req = (System.Net.HttpWebRequest)System.Net.WebRequest.Create(url);
+                req.Method = "GET";
+                req.Timeout = 10000;
+                req.ReadWriteTimeout = 10000;
+                req.AllowAutoRedirect = true;
+                req.UserAgent = "EOSAT1-VR";
+                using (var resp = (System.Net.HttpWebResponse)req.GetResponse()) { }
+                return null;
+            }
+            catch (System.Net.WebException e)
+            {
+                var resp = e.Response as System.Net.HttpWebResponse;
+                if (resp != null)
+                {
+                    int code = (int)resp.StatusCode;
+                    resp.Close();
+                    Fail("track_r_http", code.ToString(CultureInfo.InvariantCulture));
+                }
+                else Fail("track_r_offline", "");
+                return shotError;
+            }
+            catch (Exception e)
+            {
+                Fail("track_r_other", e.Message);
+                return shotError;
+            }
+        }
+
+        /// <summary>Stops Edge and every process it started (a headless Edge runs several).</summary>
+        static void KillTree(Process pr)
+        {
+            try
+            {
+                var tk = new ProcessStartInfo("taskkill", "/PID " + pr.Id + " /T /F") { UseShellExecute = false, CreateNoWindow = true };
+                using (Process k = Process.Start(tk)) { if (k != null) k.WaitForExit(5000); }
+            }
+            catch { }
+            try { if (!pr.HasExited) pr.Kill(); } catch { }
+        }
+
+        static string edgePath;
+        static bool edgeSearched;
+
+        /// <summary>
+        /// Where msedge.exe is on this PC (worker thread; the answer is kept): the path Windows itself registers
+        /// (App Paths, machine and user), the usual install folders, then PATH. Works on any Windows PC.
+        /// </summary>
         static string FindEdge()
         {
-            string[] roots =
+            if (edgeSearched && (edgePath == null || File.Exists(edgePath))) return edgePath;
+            edgeSearched = true;
+            edgePath = null;
+            foreach (string key in new[]
+            {
+                @"HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe",
+                @"HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe",
+                @"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe"
+            })
+            {
+                string p = RegistryDefault(key);
+                if (p != null && File.Exists(p)) return edgePath = p;
+            }
+            foreach (string r in new[]
             {
                 Environment.GetEnvironmentVariable("ProgramFiles(x86)"),
                 Environment.GetEnvironmentVariable("ProgramFiles"),
+                Environment.GetEnvironmentVariable("ProgramW6432"),
                 Environment.GetEnvironmentVariable("LOCALAPPDATA")
-            };
-            foreach (string r in roots)
+            })
             {
                 if (string.IsNullOrEmpty(r)) continue;
                 string p = Path.Combine(r, "Microsoft", "Edge", "Application", "msedge.exe");
-                if (File.Exists(p)) return p;
+                if (File.Exists(p)) return edgePath = p;
             }
+            foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+            {
+                try
+                {
+                    if (dir.Trim().Length == 0) continue;
+                    string p = Path.Combine(dir.Trim().Trim('"'), "msedge.exe");
+                    if (File.Exists(p)) return edgePath = p;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        /// <summary>The default value of a registry key, read with reg.exe (no extra assemblies needed). Null if missing.</summary>
+        static string RegistryDefault(string key)
+        {
+            try
+            {
+                var psi = new ProcessStartInfo("reg", "query \"" + key + "\" /ve")
+                { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+                using (Process pr = Process.Start(psi))
+                {
+                    if (pr == null) return null;
+                    string output = pr.StandardOutput.ReadToEnd();
+                    pr.WaitForExit(5000);
+                    foreach (string line in output.Split('\n'))
+                    {
+                        int i = line.IndexOf("REG_SZ", StringComparison.Ordinal);
+                        if (i < 0) i = line.IndexOf("REG_EXPAND_SZ", StringComparison.Ordinal);
+                        if (i < 0) continue;
+                        string v = line.Substring(line.IndexOf("_SZ", i, StringComparison.Ordinal) + 3).Trim().Trim('"');
+                        return Environment.ExpandEnvironmentVariables(v);
+                    }
+                }
+            }
+            catch { }
             return null;
         }
     }

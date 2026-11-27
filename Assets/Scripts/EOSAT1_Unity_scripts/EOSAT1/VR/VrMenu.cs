@@ -493,9 +493,25 @@ namespace EOSAT1
 
         void BuildTrackPage(RectTransform p)
         {
-            Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "track_above", VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            Txt(p, 0, 0, PageW, PageH - 2f * (VrUi.ButtonHeight + VrUi.Gap), "track_above", VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
+            // the picture on / off (27 Nov 2026): a user preference, saved, so nobody has to edit eosat1_settings.json
+            VrButton pic = Btn(p, 0, PageH - 2f * VrUi.ButtonHeight - VrUi.Gap, PageW, VrUi.ButtonHeight, null, () =>
+            {
+                AppSettings st = AppSettings.Current;
+                st.groundTrackSnapshot = !st.groundTrackSnapshot;
+                st.Save();
+                if (ui.GroundTrack != null) ui.GroundTrack.Refresh();
+                if (ui.viz != null) ui.viz.LogNote("ground track picture " + (st.groundTrackSnapshot ? "on" : "off") + " (menu)");
+                RefreshNow();
+            }, VrUi.SmallText);
             VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
             firstControl[Page.Track] = back.gameObject;
+            refreshers.Add(() =>
+            {
+                bool on = AppSettings.Current.groundTrackSnapshot;
+                pic.Label = Loc.T("track_pic_btn", Loc.T(on ? "on" : "off"));
+                pic.SetActive(on);
+            });
         }
 
         void BuildInfo(RectTransform p)
