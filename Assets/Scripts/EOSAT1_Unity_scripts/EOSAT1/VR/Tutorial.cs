@@ -171,9 +171,9 @@ namespace EOSAT1
             StopRuns();
             SetHighlight(null);
             canvas.gameObject.SetActive(false);
+            if (ui.viz != null) ui.viz.LogNote(completed ? "tutorial completed" : "tutorial left at step " + (stepIndex + 1) + " (" + StepId + ")");
             phase = Phase.Off;
             stepIndex = -1;
-            if (ui.viz != null) ui.viz.LogNote(completed ? "tutorial completed" : "tutorial left at step " + StepId);
             if (saved != null) saved.Restore(ui);       // still with saving suspended: nothing is written
             ui.ExtraCover = false;
             ui.ShowHome();
