@@ -24,6 +24,8 @@ namespace EOSAT1
             all.AppendLine("------------------------------------------------------------");
             yield return RunReturnHome(all);
             all.AppendLine("------------------------------------------------------------");
+            yield return RunTutorialTest(all);
+            all.AppendLine("------------------------------------------------------------");
             if (designDayExtra != null)
                 foreach (Func<StringBuilder, IEnumerator> t in designDayExtra)
                 {

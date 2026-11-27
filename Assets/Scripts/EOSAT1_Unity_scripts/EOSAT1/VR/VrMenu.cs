@@ -225,6 +225,7 @@ namespace EOSAT1
                 string key = tabKeys[i];
                 VrButton b = VrUi.Button(t, Margin + i * (tabW + VrUi.Gap), Margin, tabW, 88f, "", () => Show(target), VrUi.TitleText - 6f);
                 tabs[i] = b;
+                Name(key, b);
                 relabelers.Add(() => b.Label = Loc.T(key));
             }
             VrButton close = VrUi.Button(t, Width - Margin - 130f, Margin, 130f, 88f, "", () => SetOpen(false));
@@ -270,8 +271,32 @@ namespace EOSAT1
         VrButton Btn(RectTransform parent, float x, float y, float w, float h, string key, Action onClick, float textSize = VrUi.BodyText)
         {
             VrButton b = VrUi.Button(parent, x, y, w, h, "", () => { onClick(); RefreshNow(); }, textSize);
-            if (key != null) relabelers.Add(() => b.Label = Loc.T(key));
+            if (key != null) { relabelers.Add(() => b.Label = Loc.T(key)); Name(key, b); }
             return b;
+        }
+
+        // ------------------------------------------------------------------ named buttons (tutorial, tests)
+
+        readonly Dictionary<string, VrButton> named = new Dictionary<string, VrButton>();
+
+        void Name(string key, VrButton b) { if (!named.ContainsKey(key)) named[key] = b; }
+
+        /// <summary>
+        /// A menu button by its text key ("step_back", "show_plot", "help", "data_link", "track_open", "quality", "fd",
+        /// "power", "lang_en", "lang_fr", "home_return", "tab_time" ...): the tutorial points at the real buttons.
+        /// </summary>
+        public VrButton Named(string key) { VrButton b; return named.TryGetValue(key, out b) ? b : null; }
+
+        public enum Tab { Views = 0, Time = 1, Show = 2, Info = 3 }
+
+        /// <summary>The tab shown now (sub-pages count as their tab).</summary>
+        public Tab CurrentTab { get { return (Tab)(int)TabOf(page); } }
+
+        /// <summary>Open the menu on one of its four tabs.</summary>
+        public void OpenTab(Tab t)
+        {
+            if (!IsOpen) SetOpen(true);
+            Show((Page)(int)t);
         }
 
         /// <summary>"Network: Wi-Fi 192.168.1.20   cloud ops.c2o.live: reachable" (task C: Air Link / hotspot checks).</summary>
@@ -386,9 +411,11 @@ namespace EOSAT1
             Btn(p, 0, y, w5, VrUi.ButtonHeight, "restart", () => { if (pb != null) pb.Restart(); });
             Btn(p, w5 + VrUi.Gap, y, w5, VrUi.ButtonHeight, "step_back", () => { if (pb != null) pb.Step(-1); });
             VrButton pause = Btn(p, 2f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, null, () => { if (pb != null) pb.TogglePause(); });
+            Name("pause", pause);
             firstControl[Page.Time] = pause.gameObject;
             Btn(p, 3f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, "step_fwd", () => { if (pb != null) pb.Step(1); });
             VrButton live = Btn(p, 4f * (w5 + VrUi.Gap), y, w5, VrUi.ButtonHeight, null, () => { if (pb != null) pb.GoLive(); });
+            Name("go_live", live);
 
             y += VrUi.ButtonHeight + VrUi.Gap;
             Btn(p, 0, y, w5, VrUi.ButtonHeight, "slower", () => { if (pb != null) pb.ChangeSpeed(-1); });
@@ -470,6 +497,7 @@ namespace EOSAT1
             {
                 var item = items[i];
                 buttons[i] = Btn(p, (i % 2) * (w + VrUi.Gap), (i / 2) * (h + gap), w, h, null, () => item.set(!item.get()), VrUi.SmallText);
+                Name(item.key, buttons[i]);
             }
             firstControl[Page.Show] = buttons[0].gameObject;
 
@@ -536,6 +564,8 @@ namespace EOSAT1
             float w3 = (PageW - 2f * VrUi.Gap) / 3f;
             VrButton en = VrUi.Button(p, 0, 0, w3, VrUi.ButtonHeight, "English", () => { Loc.SetFrench(false); RefreshNow(); });
             VrButton fr = VrUi.Button(p, w3 + VrUi.Gap, 0, w3, VrUi.ButtonHeight, "Français", () => { Loc.SetFrench(true); RefreshNow(); });
+            Name("lang_en", en);
+            Name("lang_fr", fr);
             homeReturn = Btn(p, 2f * (w3 + VrUi.Gap), 0, w3, VrUi.ButtonHeight, "home_return", () => ui.AskReturnHome(), VrUi.SmallText);
             firstControl[Page.Info] = en.gameObject;
 
@@ -553,8 +583,11 @@ namespace EOSAT1
             VrButton requests = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
             // the optional channels (client, 18 Nov 2026)
             VrButton fd = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => ui.viz.RequestsOn = !ui.viz.RequestsOn, VrUi.SmallText);
+            Name("quality", quality);
+            Name("fd", fd);
             y += VrUi.ButtonHeight + VrUi.Gap;
             VrButton power = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () => ui.viz.PowerOn = !ui.viz.PowerOn, VrUi.SmallText);
+            Name("power", power);
 
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);

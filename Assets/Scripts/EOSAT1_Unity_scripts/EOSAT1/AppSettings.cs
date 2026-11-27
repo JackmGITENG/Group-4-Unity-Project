@@ -181,12 +181,25 @@ namespace EOSAT1
         }
 
         /// <summary>
+        /// While above 0, Save() writes nothing (27 Nov 2026: the tutorial switches the language, the data source
+        /// and the display items, and puts them all back when it ends; none of that may reach eosat1_settings.json).
+        /// </summary>
+        public static int SaveSuspended;
+        /// <summary>Saves skipped while suspended (for the tests).</summary>
+        public static int SavesSkipped;
+
+        /// <summary>
         /// Write the current values to the file. Returns false (and says why in the log) if it could not.
         /// A value that came from the command line for this run is not written (the file keeps its own), unless it was
         /// changed again in the app afterwards: a test launch with -source csv must not change the Design Day settings.
         /// </summary>
         public bool Save()
         {
+            if (SaveSuspended > 0)
+            {
+                SavesSkipped++;
+                return true;      // the tutorial is running: what it changes is put back afterwards, never written
+            }
             try
             {
                 AppSettings toWrite = this;

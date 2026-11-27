@@ -67,7 +67,29 @@ namespace EOSAT1
         int savedCullingMask;
         const int UiLayer = 5;          // Unity's built-in "UI" layer
 
-        void RelabelHint() { if (hintText != null) hintText.text = Loc.T("menu_hint"); }
+        // the reminder names the real button (Y on Quest, B on Index, Menu on Vive / WMR): ControlNames
+        void RelabelHint() { if (hintText != null && Input != null) hintText.text = Loc.T("menu_hint", ControlNames.For(Input.MenuButton)); }
+
+        /// <summary>The interactive tutorial (start page > TUTORIAL).</summary>
+        public Tutorial Tutorial { get; private set; }
+
+        /// <summary>Was the data paused before the start page opened (START carries on the same way).</summary>
+        public bool PausedBeforeHome { get { return pausedBeforeHome; } set { pausedBeforeHome = value; } }
+
+        /// <summary>Start page > TUTORIAL.</summary>
+        public void StartTutorial()
+        {
+            if (Tutorial == null || Tutorial.Running) return;
+            Tutorial.Begin();
+        }
+
+        /// <summary>The tutorial's view: the start page closes and the scene comes back, from the starting view.</summary>
+        public void EnterTutorialView()
+        {
+            if (Home != null) Home.Open(StartPage.Sub.Closed);
+            HideScene(false);
+            if (cameraRig != null) cameraRig.ResetView();
+        }
 
         static VrInterface current;
 
@@ -115,6 +137,8 @@ namespace EOSAT1
         public void ShowHome()
         {
             if (Home == null) return;
+            if (Tutorial != null && Tutorial.Running) { Tutorial.Exit(); return; }   // it puts everything back, then comes here
+            if (Confirm != null && Confirm.IsOpen) Confirm.Cancel();
             Menu.SetOpen(false);
             RelabelMenuButtons();
             if (playback != null && !Home.IsOpen) { pausedBeforeHome = playback.IsPaused; playback.Pause(); }
@@ -270,6 +294,7 @@ namespace EOSAT1
             }
             Place();
             ApplyPanelVisibility();
+            if (Time.frameCount % 120 == 0) RelabelHint();     // a controller may connect after start-up
             if (headset) UpdateLaser(XrSession.Instance);
             ReadControllers();
             LogControllersWhenTheyChange();
@@ -310,6 +335,8 @@ namespace EOSAT1
             Home = StartPage.Create(this, cam);
             Confirm = ConfirmDialog.Create(Input, cam);
             current = this;
+            Tutorial = Tutorial.Create(this, cam);
+            Tutorial.Canvas.transform.SetParent(anchor, false);
             Confirm.Canvas.transform.SetParent(anchor, false);
             foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, Menu.Canvas, Menu.ControlsCanvas, Menu.TrackCanvas })
                 c.transform.SetParent(anchor, false);
@@ -432,7 +459,7 @@ namespace EOSAT1
                 Put(Menu.TrackCanvas, BigPanelPos, 0f, ControlsScale, d);
                 // start page: the home panel at eye level, its sub-pages where the controls diagram goes, Back under them
                 Put(Home.HomeCanvas, new Vector3(0f, 0.04f, 1.0f), 0f, 1f, d);
-                Put(Home.TutorialCanvas, BigPanelPos, 0f, ControlsScale, d);
+                Put(Tutorial.Canvas, new Vector3(0f, 0.12f, 0.98f), 0f, 0.8f, d);       // above the menu, below eye level
                 Put(Home.MissionCanvas, BigPanelPos, 0f, MissionScale, d);
                 Put(Home.BackStrip, new Vector3(0f, -0.25f, 1.03f), 0f, 1f, d);
                 Put(Confirm.Canvas, new Vector3(0f, -0.34f, 0.64f), 36f, 1f, d);    // in front of the menu, a little higher
@@ -454,7 +481,7 @@ namespace EOSAT1
                 Put(Menu.ControlsCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
                 Put(Menu.TrackCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
                 Put(Home.HomeCanvas, new Vector3(0f, 0f, 1.2f), 0f, 0.8f);
-                Put(Home.TutorialCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
+                Put(Tutorial.Canvas, new Vector3(0f, 0.37f, 1.15f), 0f, 0.5f);          // above the menu
                 Put(Home.MissionCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.66f);
                 Put(Home.BackStrip, new Vector3(0f, -0.31f, 1.10f), 0f, 0.7f);
                 Put(Confirm.Canvas, new Vector3(0f, -0.02f, 1.05f), 0f, 0.8f);
@@ -618,9 +645,10 @@ namespace EOSAT1
         void UpdateLaser(XrSession xr)
         {
             if (xr == null) return;
-            if (highlightCanvases.Count == 0) { highlightCanvases.Add(Menu.Canvas); highlightCanvases.Add(Home.HomeCanvas); highlightCanvases.Add(Home.BackStrip); highlightCanvases.Add(Confirm.Canvas); }
+            if (highlightCanvases.Count == 0) { highlightCanvases.Add(Menu.Canvas); highlightCanvases.Add(Home.HomeCanvas); highlightCanvases.Add(Home.BackStrip); highlightCanvases.Add(Confirm.Canvas); highlightCanvases.Add(Tutorial.Canvas); }
             laserTargets.Clear();
             laserTargets.Add(Confirm.Canvas);
+            laserTargets.Add(Tutorial.Canvas);
             laserTargets.Add(Menu.Canvas);
             laserTargets.Add(Menu.ControlsCanvas);
             laserTargets.Add(Menu.TrackCanvas);

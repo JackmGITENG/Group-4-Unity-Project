@@ -88,6 +88,27 @@ namespace EOSAT1
             Recentre();
         }
 
+        /// <summary>Everything about where the viewer is (view, distance, angles), for the tutorial to put back.</summary>
+        public struct ViewState { public int view; public float distance, yaw, pitch, bodyYaw, bodyPitch; }
+
+        public ViewState Capture()
+        {
+            EnsureInit();
+            return new ViewState { view = CurrentIndex, distance = distance, yaw = yaw, pitch = pitch, bodyYaw = bodyYaw, bodyPitch = bodyPitch };
+        }
+
+        public void Restore(ViewState s)
+        {
+            EnsureInit();
+            SetView(s.view);
+            distance = s.distance;
+            yaw = s.yaw;
+            pitch = s.pitch;
+            bodyYaw = s.bodyYaw;
+            bodyPitch = s.bodyPitch;
+            orbitVersion++;
+        }
+
         /// <summary>Puts the free-orbit camera back at its starting angle.</summary>
         public void ResetFreeOrbit()
         {
