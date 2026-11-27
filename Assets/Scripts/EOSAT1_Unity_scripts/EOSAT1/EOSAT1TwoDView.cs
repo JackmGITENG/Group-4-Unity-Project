@@ -38,6 +38,7 @@ namespace EOSAT1
             if (ui == null) ui = FindAnyObjectByType<VrInterface>();
             if (viz == null || ui == null || !ui.Built || XrSession.DesktopOverlayHidden || XrSession.HeadsetLike)
                 return;
+            if (VrInterface.CoversDesktopOverlay) return;     // the start page / tutorial / a question is open
 
             // under the Info button and the "Current View" box (same place as before)
             int fs = VizController.OverlayFontSize;
