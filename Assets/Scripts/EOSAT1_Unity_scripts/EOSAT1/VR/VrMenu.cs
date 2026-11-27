@@ -514,6 +514,21 @@ namespace EOSAT1
             });
         }
 
+        VrButton homeReturn;
+
+        /// <summary>The "Return to home" button (Info page), for the tutorial and the tests.</summary>
+        public VrButton HomeReturnButton { get { return homeReturn; } }
+
+        /// <summary>After "Stay": the highlight goes back to the Return to home button (or the page's first control).</summary>
+        public void FocusFirst()
+        {
+            EventSystem es = EventSystem.current;
+            if (es == null || !IsOpen) return;
+            GameObject first;
+            if (page == Page.Info && homeReturn != null) es.SetSelectedGameObject(homeReturn.gameObject);
+            else if (firstControl.TryGetValue(page, out first) && first != null) es.SetSelectedGameObject(first);
+        }
+
         void BuildInfo(RectTransform p)
         {
             // 25 Nov 2026: no "Language" label (the two buttons say it), no axis-names button, a way back to the
@@ -521,7 +536,7 @@ namespace EOSAT1
             float w3 = (PageW - 2f * VrUi.Gap) / 3f;
             VrButton en = VrUi.Button(p, 0, 0, w3, VrUi.ButtonHeight, "English", () => { Loc.SetFrench(false); RefreshNow(); });
             VrButton fr = VrUi.Button(p, w3 + VrUi.Gap, 0, w3, VrUi.ButtonHeight, "Français", () => { Loc.SetFrench(true); RefreshNow(); });
-            Btn(p, 2f * (w3 + VrUi.Gap), 0, w3, VrUi.ButtonHeight, "home_return", () => ui.ShowHome(), VrUi.SmallText);
+            homeReturn = Btn(p, 2f * (w3 + VrUi.Gap), 0, w3, VrUi.ButtonHeight, "home_return", () => ui.AskReturnHome(), VrUi.SmallText);
             firstControl[Page.Info] = en.gameObject;
 
             float y = VrUi.ButtonHeight + VrUi.Gap;

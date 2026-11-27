@@ -269,6 +269,10 @@ namespace EOSAT1
             { "home_tutorial",  new[] { "TUTORIAL", "TUTORIEL" } },
             { "home_mission",   new[] { "MISSION", "MISSION" } },
             { "home_return",    new[] { "Return to home", "Retour à l'accueil" } },
+            { "confirm_leave_q",    new[] { "Are you sure you want to leave the mission?", "Voulez-vous vraiment quitter la mission ?" } },
+            { "confirm_leave_note", new[] { "You will go back to the start page.", "Vous reviendrez à la page d'accueil." } },
+            { "confirm_leave",      new[] { "Leave", "Quitter" } },
+            { "confirm_stay",       new[] { "Stay", "Rester" } },
             { "home_tutorial_title", new[] { "Tutorial", "Tutoriel" } },
             { "home_mission_title",  new[] { "Mission", "Mission" } },
             { "home_mission_text",   new[] {

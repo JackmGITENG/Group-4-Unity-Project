@@ -69,6 +69,48 @@ namespace EOSAT1
 
         void RelabelHint() { if (hintText != null) hintText.text = Loc.T("menu_hint"); }
 
+        static VrInterface current;
+
+        /// <summary>
+        /// True while a page of the VR interface covers the view (start page, tutorial, a yes / no question). The older
+        /// desktop overlay (view buttons, time bar, Info box) then steps aside, and so do its keys (1-5, P, R, arrows),
+        /// so nothing changes underneath the page (27 Nov 2026).
+        /// </summary>
+        public static bool CoversDesktopOverlay
+        {
+            get
+            {
+                VrInterface v = current;
+                return v != null && v.Built && ((v.Home != null && v.Home.IsOpen) || (v.Confirm != null && v.Confirm.IsOpen) || v.ExtraCover);
+            }
+        }
+
+        /// <summary>Set by the tutorial while it runs.</summary>
+        public bool ExtraCover { get; set; }
+
+        /// <summary>The yes / no question panel ("Are you sure you want to leave the mission?").</summary>
+        public ConfirmDialog Confirm { get; private set; }
+
+        /// <summary>
+        /// Info > Return to home (27 Nov 2026): asks first. Stay is the default answer, and a double press cannot
+        /// answer it (ConfirmDialog). Leave goes to the start page.
+        /// </summary>
+        public void AskReturnHome()
+        {
+            if (Confirm == null) { ShowHome(); return; }
+            if (Confirm.IsOpen) return;
+            if (viz != null) viz.LogNote("return to home asked");
+            Confirm.Open("confirm_leave_q", "confirm_leave_note", () =>
+            {
+                if (viz != null) viz.LogNote("return to home: Leave");
+                ShowHome();
+            }, () =>
+            {
+                if (viz != null) viz.LogNote("return to home: Stay");
+                if (Menu != null && Menu.IsOpen) Menu.FocusFirst();
+            }, Menu != null ? Menu.Canvas : null);
+        }
+
         /// <summary>Show the start page: the menu closes, the scene is hidden (only the stars stay), the data pauses.</summary>
         public void ShowHome()
         {
@@ -266,6 +308,9 @@ namespace EOSAT1
             // the 2D orbit view panel was removed from the headset layout (24 Nov 2026): OrbitMap stays null
             Menu = VrMenu.Create(this, cam);
             Home = StartPage.Create(this, cam);
+            Confirm = ConfirmDialog.Create(Input, cam);
+            current = this;
+            Confirm.Canvas.transform.SetParent(anchor, false);
             foreach (Canvas c in new[] { Status.Canvas, Plot.Canvas, GroundTrack.Canvas, Menu.Canvas, Menu.ControlsCanvas, Menu.TrackCanvas })
                 c.transform.SetParent(anchor, false);
             foreach (Canvas c in Home.Canvases) c.transform.SetParent(anchor, false);
@@ -360,6 +405,7 @@ namespace EOSAT1
         {
             Loc.Changed -= RelabelMenuButtons;
             Loc.Changed -= RelabelHint;
+            if (current == this) current = null;
             if (Input != null) Input.Dispose();
             if (skybox != null) RenderSettings.skybox = skybox;
         }
@@ -389,6 +435,7 @@ namespace EOSAT1
                 Put(Home.TutorialCanvas, BigPanelPos, 0f, ControlsScale, d);
                 Put(Home.MissionCanvas, BigPanelPos, 0f, MissionScale, d);
                 Put(Home.BackStrip, new Vector3(0f, -0.25f, 1.03f), 0f, 1f, d);
+                Put(Confirm.Canvas, new Vector3(0f, -0.34f, 0.64f), 36f, 1f, d);    // in front of the menu, a little higher
                 if (hintCanvas != null) Put(hintCanvas, Side(-1f, -0.47f), 10f, 1f, d);
                 // like a triple-monitor desk: the status panel and the mission data column sit at the same distance
                 // on an arc round the seat, each turned to face the user (angle and distance: VrLook, live)
@@ -410,6 +457,7 @@ namespace EOSAT1
                 Put(Home.TutorialCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
                 Put(Home.MissionCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.66f);
                 Put(Home.BackStrip, new Vector3(0f, -0.31f, 1.10f), 0f, 0.7f);
+                Put(Confirm.Canvas, new Vector3(0f, -0.02f, 1.05f), 0f, 0.8f);
                 Put(Status.Canvas, new Vector3(-0.78f, 0.12f, 1.25f), 0f);
                 Put(Plot.Canvas, new Vector3(0.80f, 0.27f, 1.25f), 0f, DesktopColumnScale);
                 Put(GroundTrack.Canvas, new Vector3(0.80f, -0.11f, 1.25f), 0f, DesktopColumnScale);
@@ -531,6 +579,12 @@ namespace EOSAT1
                 if (Input.B.WasPressedThisFrame()) Home.Back();
                 return;
             }
+            if (Confirm != null && Confirm.IsOpen)
+            {
+                // the question is modal: B or the menu button = Stay; A / trigger / stick answer it through the UI
+                if (Input.B.WasPressedThisFrame() || Input.MenuButton.WasPressedThisFrame()) Confirm.Cancel();
+                return;
+            }
             if (Input.MenuButton.WasPressedThisFrame())
             {
                 ToggleMenu();
@@ -564,8 +618,9 @@ namespace EOSAT1
         void UpdateLaser(XrSession xr)
         {
             if (xr == null) return;
-            if (highlightCanvases.Count == 0) { highlightCanvases.Add(Menu.Canvas); highlightCanvases.Add(Home.HomeCanvas); highlightCanvases.Add(Home.BackStrip); }
+            if (highlightCanvases.Count == 0) { highlightCanvases.Add(Menu.Canvas); highlightCanvases.Add(Home.HomeCanvas); highlightCanvases.Add(Home.BackStrip); highlightCanvases.Add(Confirm.Canvas); }
             laserTargets.Clear();
+            laserTargets.Add(Confirm.Canvas);
             laserTargets.Add(Menu.Canvas);
             laserTargets.Add(Menu.ControlsCanvas);
             laserTargets.Add(Menu.TrackCanvas);
