@@ -5,12 +5,17 @@ using UnityEngine.Rendering;
 namespace EOSAT1
 {
     /// <summary>
-    /// Draws the spacecraft's orbit around the Earth from the data itself.
+    /// Draws the spacecraft's orbit around the Earth from the data itself. The part already flown is DOTTED, the part
+    /// still to come is SOLID, and it works the same for every data source (27 Nov 2026):
     ///
-    ///   - CSV replay: the WHOLE data file is the path. The part already flown is DOTTED, the part still to come
-    ///     is SOLID. Nothing is predicted: every point is a recorded simulator position.
-    ///   - Live feed (TCP): only the positions received so far exist, so only the dotted past trace is drawn.
-    ///   - Colour comes from each frame's own sun.in_eclipse flag: blue in the Earth's shadow, yellow in sunlight.
+    ///   - CSV replay or a recorded session: the WHOLE file is the path (every point is a recorded position).
+    ///   - Live feed (TCP or the cloud WebSocket): the positions received so far (OrbitHistory: in simulator-time
+    ///     order, never joined across a gap or a restart) plus a PREDICTED path one orbit ahead, carried forward from
+    ///     the newest position and velocity (OrbitPredict).
+    ///   - Going back in time (Time page) only moves the split between dotted and solid: the history is not changed.
+    ///   - Changing the data source starts the path again from the new source.
+    ///   - Colour comes from each frame's own sun.in_eclipse flag (predicted points: the Earth's shadow): blue in the
+    ///     Earth's shadow, yellow in sunlight.
     ///
     /// The line is built as a flat ribbon that always faces the camera, with its width set as an angle, so it looks
     /// equally thick next to the spacecraft and on the far side of the orbit (also in VR). It is opaque, so the Earth
@@ -23,7 +28,7 @@ namespace EOSAT1
         [Header("Wiring (found automatically when empty)")]
         public VizController viz;
         public CameraRig cameraRig;
-        [Tooltip("Data file the path is drawn from. Empty = the Controller's Csv File.")]
+        [Tooltip("Data file the path is drawn from while no CSV source is running. Empty = none (the source decides).")]
         public TextAsset dataFile;
 
         [Header("Look")]
@@ -35,15 +40,18 @@ namespace EOSAT1
         [Range(0.1f, 0.9f)] public float dotFraction = 0.5f;
         [Tooltip("Do not draw the parts of the orbit that are behind the Earth as seen from the camera.")]
         public bool hideBehindEarth = true;
+        [Tooltip("Live feeds: draw the predicted path (one orbit ahead, from the newest position and velocity).")]
+        public bool showPrediction = true;
         public Color sunlitColor = new Color(0.85f, 0.72f, 0.15f);    // kept below the bloom threshold
         public Color eclipseColor = new Color(0.25f, 0.50f, 0.85f);
 
-        struct Pt { public Vector3 km; public bool eclipse; public double met; }
-
-        readonly List<Pt> pts = new List<Pt>();
+        readonly List<OrbitPoint> filePts = new List<OrbitPoint>();
+        readonly OrbitHistory history = new OrbitHistory();
+        readonly List<OrbitPoint> predicted = new List<OrbitPoint>(512);
         bool fromFile;
-        long lastSeq = long.MinValue;
-        const int MaxLivePoints = 4000;
+        double predictedFrom = double.NaN;
+        bool subscribed;
+        IFrameSource loadedFor;      // the source the path was built for (VizController sets its first one directly)
 
         MeshFilter sunFilter, eclFilter;
         Mesh sunMesh, eclMesh;
@@ -53,6 +61,16 @@ namespace EOSAT1
         float tanHalf;
         Vector3 earthCentre;
         float earthRadius;
+
+        // ---- for the tests (LP Test 24) and the Info page
+        /// <summary>True while the path is a whole file (CSV / recording); false for a live feed.</summary>
+        public bool FromFile { get { return fromFile; } }
+        public OrbitHistory History { get { return history; } }
+        public IList<OrbitPoint> Predicted { get { return predicted; } }
+        /// <summary>The points the path is drawn through now (the file, or the live history).</summary>
+        public IList<OrbitPoint> PathPoints { get { return fromFile ? (IList<OrbitPoint>)filePts : history.Points; } }
+        /// <summary>Index of the point just before the spacecraft at the last drawing (-1 before the first).</summary>
+        public int LastSplit { get; private set; }
 
         void Start()
         {
@@ -64,28 +82,82 @@ namespace EOSAT1
                 enabled = false;
                 return;
             }
-
-            TextAsset ta = dataFile != null ? dataFile
-                         : viz.sourceKind == VizController.SourceKind.CsvFile ? viz.csvFile : null;
-            if (ta != null) LoadFile(ta);
-
             sunFilter = MakeLayer("OrbitPath_Sunlit", sunlitColor, out sunMesh);
             eclFilter = MakeLayer("OrbitPath_Eclipse", eclipseColor, out eclMesh);
+            LastSplit = -1;
+            Subscribe();
+            Reload();
         }
 
-        void LoadFile(TextAsset ta)
+        void OnEnable() { Subscribe(); }
+
+        void Subscribe()
+        {
+            if (subscribed || viz == null) return;
+            viz.FrameReceived += OnFrame;
+            viz.SourceChanged += Reload;
+            subscribed = true;
+        }
+
+        void OnDestroy()
+        {
+            if (subscribed && viz != null) { viz.FrameReceived -= OnFrame; viz.SourceChanged -= Reload; }
+            if (sunMesh != null) Destroy(sunMesh);
+            if (eclMesh != null) Destroy(eclMesh);
+        }
+
+        /// <summary>The data source changed (or the app started): start the path again from it.</summary>
+        public void Reload()
+        {
+            filePts.Clear();
+            history.Clear();
+            predicted.Clear();
+            predictedFrom = double.NaN;
+            fromFile = false;
+            loadedFor = viz != null ? viz.Source : null;
+
+            var csv = viz != null ? viz.Source as CsvFrameSource : null;
+            if (csv != null) LoadRows(csv.JsonRows);
+            else if (viz != null && viz.Source == null && dataFile != null) LoadRows(new CsvFrameSource(dataFile.text, 1.0, false).JsonRows);
+            fromFile = filePts.Count > 1;
+            if (!fromFile) filePts.Clear();
+        }
+
+        void LoadRows(IList<string> rows)
         {
             // same code path as the replay itself: CSV row -> JSON line -> FrameParser
-            var src = new CsvFrameSource(ta.text, 1.0, false);
-            foreach (string json in src.JsonRows)
+            foreach (string json in rows)
             {
                 StateFrame f;
                 string err;
-                if (FrameParser.Parse(json, out f, out err) == ParseKind.State)
-                    pts.Add(new Pt { km = AxisConverter.Vec(f.PosEciKm), eclipse = f.InEclipse, met = f.MetS });
+                if (FrameParser.Parse(json, out f, out err) == ParseKind.State) filePts.Add(OrbitHistory.PointOf(f));
             }
-            fromFile = pts.Count > 1;
-            if (!fromFile) pts.Clear();
+        }
+
+        /// <summary>Every frame taken from the data source, in arrival order (live feeds only).</summary>
+        public void OnFrame(StateFrame f)
+        {
+            if (viz != null && viz.Source != loadedFor) Reload();
+            if (fromFile || f == null) return;
+            if (!history.Add(f)) return;
+            UpdatePrediction(f);
+        }
+
+        void UpdatePrediction(StateFrame f)
+        {
+            predicted.Clear();
+            predictedFrom = double.NaN;
+            if (!showPrediction) return;
+            List<OrbitPoint> h = history.Points;
+            int n = h.Count;
+            if (n == 0) return;
+            OrbitPoint newest = h[n - 1];
+            Vector3 vel;
+            if (f.HasVel) vel = AxisConverter.Vec(f.VelEciKmS);
+            else if (n >= 2 && !newest.breakBefore && newest.t - h[n - 2].t <= 30.0)
+                vel = (newest.km - h[n - 2].km) / (float)(newest.t - h[n - 2].t);   // no velocity in the frame: from the last step
+            else return;
+            if (OrbitPredict.Predict(newest.km, vel, newest.t, AxisConverter.Vec(f.SunDirEci), predicted)) predictedFrom = newest.t;
         }
 
         MeshFilter MakeLayer(string name, Color color, out Mesh mesh)
@@ -97,20 +169,16 @@ namespace EOSAT1
             var mf = go.AddComponent<MeshFilter>();
             mf.sharedMesh = mesh;
             var mr = go.AddComponent<MeshRenderer>();
-            mr.sharedMaterial = MakeMaterial(color);
+            mr.sharedMaterial = SceneKit.Unlit(color);   // copy of a material asset, so the shader is present in a build
             mr.shadowCastingMode = ShadowCastingMode.Off;
             mr.receiveShadows = false;
             return mf;
         }
 
-        static Material MakeMaterial(Color c)
-        {
-            return SceneKit.Unlit(c);   // copy of a material asset, so the shader is present in a build
-        }
-
         void LateUpdate()   // after VizController has placed the Earth and the camera this frame
         {
             if (sunMesh == null) return;
+            if (viz.Source != loadedFor) Reload();
 
             // The path is built in scene coordinates, so this object must sit exactly on the scene origin (where the
             // spacecraft is). "Create Empty" drops new objects wherever the Scene view is looking, so lock it here.
@@ -118,31 +186,20 @@ namespace EOSAT1
             transform.SetPositionAndRotation(Vector3.zero, Quaternion.identity);
             transform.localScale = Vector3.one;
 
-            // live feed: collect positions as they arrive (past trace only)
-            if (!fromFile)
-            {
-                StateFrame f = viz.CurrentFrame;
-                if (f != null && !viz.IsFrozen && f.Seq != lastSeq)
-                {
-                    lastSeq = f.Seq;
-                    pts.Add(new Pt { km = AxisConverter.Vec(f.PosEciKm), eclipse = f.InEclipse, met = f.MetS });
-                    if (pts.Count > MaxLivePoints) pts.RemoveAt(0);
-                }
-            }
-
             sunV.Clear(); sunT.Clear(); eclV.Clear(); eclT.Clear();
-            if (pts.Count >= 2)
+            IList<OrbitPoint> pts = PathPoints;
+            if (pts.Count >= 2 && viz.CurrentFrame != null)
             {
                 Camera cam = cameraRig != null && cameraRig.cam != null ? cameraRig.cam : Camera.main;
                 camPos = cam != null ? cam.transform.position : Vector3.zero;
                 tanHalf = Mathf.Tan(lineWidthDeg * 0.5f * Mathf.Deg2Rad);
-                BuildPath();
+                BuildPath(pts);
             }
             Upload(sunMesh, sunV, sunT);
             Upload(eclMesh, eclV, eclT);
         }
 
-        void BuildPath()
+        void BuildPath(IList<OrbitPoint> pts)
         {
             float k = viz.kmToUnits;
             Vector3 earthPos = viz.earth.position;     // the Earth's centre is at -position (scaled), so a point
@@ -151,36 +208,51 @@ namespace EOSAT1
             earthCentre = earthPos;
             earthRadius = viz.EarthScaleRadiusKm * k;
 
-            // the spacecraft (scene origin) splits the path into past and future
-            int split = fromFile ? FindSplit(scKm) : pts.Count - 1;
+            // the spacecraft (scene origin) splits the path into past and future, for every source the same way
+            int split = FindSplit(pts, scKm);
+            LastSplit = split;
             Vector3 here = Vector3.zero;
 
             // past: dotted, measured backwards from the spacecraft so the pattern stays still on screen
             BeginDots();
-            DottedSegment(here, W(split, k, earthPos), pts[split].eclipse);
-            for (int i = split; i > 0; i--) DottedSegment(W(i, k, earthPos), W(i - 1, k, earthPos), pts[i - 1].eclipse);
+            DottedSegment(here, W(pts[split], k, earthPos), pts[split].eclipse);
+            for (int i = split; i > 0; i--)
+                if (!pts[i].breakBefore) DottedSegment(W(pts[i], k, earthPos), W(pts[i - 1], k, earthPos), pts[i - 1].eclipse);
 
-            // future: solid, from the spacecraft onwards
-            if (!fromFile || split >= pts.Count - 1) return;
-            AddQuad(here, W(split + 1, k, earthPos), pts[split].eclipse);
-            for (int i = split + 1; i < pts.Count - 1; i++) AddQuad(W(i, k, earthPos), W(i + 1, k, earthPos), pts[i].eclipse);
+            // future: solid, from the spacecraft onwards (the rest of the file, or the rest of the live history ...)
+            int last = pts.Count - 1;
+            if (split < last && !pts[split + 1].breakBefore) AddQuad(here, W(pts[split + 1], k, earthPos), pts[split].eclipse);
+            for (int i = split + 1; i < last; i++)
+                if (!pts[i + 1].breakBefore) AddQuad(W(pts[i], k, earthPos), W(pts[i + 1], k, earthPos), pts[i].eclipse);
+
+            // ... then, for a live feed, the predicted path from the newest point
+            if (fromFile || predicted.Count == 0 || predictedFrom != pts[last].t) return;
+            Vector3 prev = split < last ? W(pts[last], k, earthPos) : here;
+            bool prevEcl = pts[last].eclipse;
+            for (int i = 0; i < predicted.Count; i++)
+            {
+                Vector3 p = W(predicted[i], k, earthPos);
+                AddQuad(prev, p, prevEcl);
+                prev = p;
+                prevEcl = predicted[i].eclipse;
+            }
         }
 
-        Vector3 W(int i, float k, Vector3 earthPos) { return pts[i].km * k + earthPos; }
+        static Vector3 W(OrbitPoint p, float k, Vector3 earthPos) { return p.km * k + earthPos; }
 
         /// <summary>Index of the data point just before the spacecraft's current (interpolated) position.</summary>
-        int FindSplit(Vector3 scKm)
+        int FindSplit(IList<OrbitPoint> pts, Vector3 scKm)
         {
-            // start from the frame on screen (by mission time), then pick the nearest segment around it;
+            // start from the frame on screen (by simulator time), then pick the nearest segment around it;
             // using time first avoids confusing the start and end of a closed orbit
-            int guess = 0;
+            int guess = pts.Count - 1;
             StateFrame cur = viz.CurrentFrame;
             if (cur != null)
             {
-                double best = double.MaxValue;
+                double now = OrbitHistory.Seconds(cur.SimTimeUtc), best = double.MaxValue;
                 for (int i = 0; i < pts.Count; i++)
                 {
-                    double d = System.Math.Abs(pts[i].met - cur.MetS);
+                    double d = System.Math.Abs(pts[i].t - now);
                     if (d < best) { best = d; guess = i; }
                 }
             }
@@ -188,6 +260,7 @@ namespace EOSAT1
             float bestDist = float.MaxValue;
             for (int i = Mathf.Max(0, guess - 3); i <= Mathf.Min(pts.Count - 2, guess + 2); i++)
             {
+                if (pts[i + 1].breakBefore) continue;            // not a real piece of the orbit
                 float d = DistToSegment(scKm, pts[i].km, pts[i + 1].km);
                 if (d < bestDist) { bestDist = d; bestSeg = i; }
             }
@@ -202,9 +275,9 @@ namespace EOSAT1
         }
 
         // ---- dotted past trace -------------------------------------------------------------
-        // Dots are laid out by distance along the path measured BACK from the spacecraft, not tied to the data
-        // points, so they do not stream past while the replay runs. Their spacing grows with distance (a fixed
-        // viewing angle), so they look equally small next to the spacecraft and on the far side of the orbit.
+        // Dots are laid out by distance along the WHOLE past path measured BACK from the spacecraft, not tied to the
+        // data points, so they do not stream past while the replay runs. Each dot's spacing is a fixed viewing angle
+        // at its real distance from the camera, so the dots look equally small near the spacecraft and far away.
 
         float walked;        // distance along the past path covered so far (scene units)
         float dotStart;      // start of the current dot period
@@ -214,14 +287,12 @@ namespace EOSAT1
         {
             walked = 0f;
             dotStart = 0f;
-            dotPeriod = NextPeriod(0f);
+            dotPeriod = Period(Vector3.zero);
         }
 
-        float NextPeriod(float s)
+        float Period(Vector3 at)
         {
-            // near the spacecraft the viewer is about one camera distance from the line, further out about s
-            float near = Mathf.Max(0.5f, Vector3.Distance(camPos, Vector3.zero));
-            return Mathf.Max(s, near) * Mathf.Tan(dotSpacingDeg * Mathf.Deg2Rad);
+            return Mathf.Max(0.5f, Vector3.Distance(camPos, at)) * Mathf.Tan(dotSpacingDeg * Mathf.Deg2Rad);
         }
 
         void DottedSegment(Vector3 a, Vector3 b, bool eclipse)
@@ -230,24 +301,17 @@ namespace EOSAT1
             if (len <= 0f) return;
             float segStart = walked, segEnd = walked + len;
             int guard = 0;
-            while (dotStart < segEnd && guard++ < 100000)
+            while (guard++ < 100000)
             {
                 float on0 = dotStart, on1 = dotStart + dotPeriod * dotFraction;
                 float c0 = Mathf.Max(on0, segStart), c1 = Mathf.Min(on1, segEnd);
                 if (c1 > c0)
                     AddQuad(Vector3.Lerp(a, b, (c0 - segStart) / len), Vector3.Lerp(a, b, (c1 - segStart) / len), eclipse);
-                if (on1 > segEnd) break;                       // this dot continues into the next segment
-                if (dotStart + dotPeriod > segEnd) { break; }  // next dot starts in the next segment
+                if (dotStart + dotPeriod >= segEnd) break;          // the next dot starts in a later segment
                 dotStart += dotPeriod;
-                dotPeriod = NextPeriod(dotStart);
+                dotPeriod = Period(Vector3.Lerp(a, b, (dotStart - segStart) / len));
             }
             walked = segEnd;
-            // move on to the next dot if the current period has ended inside this segment
-            while (dotStart + dotPeriod <= walked && guard++ < 100000)
-            {
-                dotStart += dotPeriod;
-                dotPeriod = NextPeriod(dotStart);
-            }
         }
 
         /// <summary>True when the Earth is between the camera and point p (the point is beyond the horizon).</summary>
@@ -316,12 +380,6 @@ namespace EOSAT1
             m.SetVertices(v);
             m.SetTriangles(t, 0);
             m.RecalculateBounds();
-        }
-
-        void OnDestroy()
-        {
-            if (sunMesh != null) Destroy(sunMesh);
-            if (eclMesh != null) Destroy(eclMesh);
         }
     }
 }
