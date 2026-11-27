@@ -147,7 +147,11 @@ namespace EOSAT1
             if (viz != null) viz.LogNote("start page shown");
         }
 
-        /// <summary>START: hide the start page, show the scene from the starting view, and let the data run.</summary>
+        /// <summary>
+        /// START: hide the start page, show the scene from the starting view, let the data run and open the menu on its
+        /// Views page. Since 27 Nov 2026 the data always runs here (live feeds jump to now), even if it had been paused
+        /// before the start page, and the menu is open so the user sees at once what can be done.
+        /// </summary>
         public void StartSimulation()
         {
             if (Home == null) return;
@@ -156,11 +160,17 @@ namespace EOSAT1
             if (cameraRig != null) cameraRig.ResetView();
             if (playback != null)
             {
-                if (!pausedBeforeHome) playback.Resume();
+                playback.Resume();
                 if (playback.CanGoLive) playback.GoLive();
             }
-            if (viz != null) viz.LogNote("simulation started from the start page");
+            pausedBeforeHome = false;
+            startedFrame = Time.frameCount;     // the press that hit START must not also pause (A = pause with the menu closed)
+            if (Menu != null) Menu.OpenTab(VrMenu.Tab.Views);
+            RelabelMenuButtons();
+            if (viz != null) viz.LogNote("simulation started from the start page (playing, menu open)");
         }
+
+        int startedFrame = -10;
 
         /// <summary>
         /// While the start page is open the camera draws only the UI layer: the panels, the hands and the laser, in
@@ -612,6 +622,8 @@ namespace EOSAT1
                 if (Input.B.WasPressedThisFrame() || Input.MenuButton.WasPressedThisFrame()) Confirm.Cancel();
                 return;
             }
+            // the button press that pressed START (through the UI, this frame or the last) belongs to START only
+            if (Time.frameCount - startedFrame <= 1) return;
             if (Input.MenuButton.WasPressedThisFrame())
             {
                 ToggleMenu();

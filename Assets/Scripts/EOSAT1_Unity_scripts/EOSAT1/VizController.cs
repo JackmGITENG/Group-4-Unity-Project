@@ -46,8 +46,8 @@ namespace EOSAT1
         [Header("Data source")]
         public SourceKind sourceKind = SourceKind.CsvFile;
         public TextAsset csvFile;
-        [Tooltip("1 = real feed rate. 5-10 replays the sample orbit faster.")]
-        public float csvFramesPerSecond = 5f;
+        [Tooltip("Rows per second of the replay. 1 (Design Day, 27 Nov 2026) = one row a second: the 5 s sample rows then run 5x faster than real time.")]
+        public float csvFramesPerSecond = 1f;
         public string host = "127.0.0.1";
         public int port = 8100;
         [Tooltip("WebSocket channel 1. Design Day (client, 18 Nov 2026): wss://ops.c2o.live/vr")]
