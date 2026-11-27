@@ -427,6 +427,7 @@ namespace EOSAT1
 
             if (viz != null && viz.hideInterfaceFor2D)
                 return;
+            if (VrInterface.CoversDesktopOverlay) return;     // the start page / tutorial / a question is open
 
             Event e = Event.current;
             if (e != null)

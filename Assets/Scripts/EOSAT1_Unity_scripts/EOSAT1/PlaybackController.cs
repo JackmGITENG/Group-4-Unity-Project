@@ -323,6 +323,7 @@ namespace EOSAT1
         void OnGUI()
         {
             if (!showDesktopControls || viz == null || !Available) return;
+            if (VrInterface.CoversDesktopOverlay) return;     // the start page / tutorial / a question is open: no time bar, no keys
 
             Event e = Event.current;
             if (e.type == EventType.KeyDown && e.modifiers == EventModifiers.None && GUIUtility.keyboardControl == 0)

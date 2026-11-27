@@ -765,6 +765,7 @@ namespace EOSAT1
         void OnGUI()
         {
             if (source == null || hideInterfaceFor2D || XrSession.DesktopOverlayHidden) return;
+            if (VrInterface.CoversDesktopOverlay) return;     // the start page / tutorial / a question is open
 
             Event e = Event.current;
             if (e != null && e.type == EventType.KeyDown && e.keyCode == KeyCode.I)
