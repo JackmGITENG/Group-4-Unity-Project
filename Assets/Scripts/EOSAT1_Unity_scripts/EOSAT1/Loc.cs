@@ -224,6 +224,12 @@ namespace EOSAT1
             { "st_aocs",     new[] { "Attitude mode", "Mode d'attitude" } },
             { "st_mission",  new[] { "Mission mode", "Mode de mission" } },
             { "st_contact",  new[] { "Ground contact", "Contact sol" } },
+            // mission.in_contact / mission.ground_station (27 Nov 2026): is the spacecraft in a ground-station pass
+            { "st_gs",          new[] { "Ground station", "Station au sol" } },
+            { "st_gs_in",       new[] { "IN CONTACT ({0})", "EN CONTACT ({0})" } },
+            { "st_gs_in_any",   new[] { "IN CONTACT", "EN CONTACT" } },
+            { "st_gs_out",      new[] { "NO CONTACT", "PAS DE CONTACT" } },
+            { "st_gs_unknown",  new[] { "unknown: no data coming in", "inconnu : aucune donnée reçue" } },
             { "st_no_contact", new[] { "none", "aucun" } },
             { "st_no_data",  new[] { "no data yet", "pas encore de données" } },
             { "st_not_sent", new[] { "not in the data", "absent des données" } },

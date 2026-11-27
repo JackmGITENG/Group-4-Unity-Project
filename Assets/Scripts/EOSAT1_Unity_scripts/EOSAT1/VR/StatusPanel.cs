@@ -15,6 +15,9 @@ namespace EOSAT1
     ///   antenna             deploy.antenna.state: DEPLOYED / NOT DEPLOYED / JAMMED
     ///   attitude mode       attitude.aocs_mode (and attitude.pointing)
     ///   mission mode        mission.sc_mode (and mission.phase)
+    ///   ground station      mission.in_contact, mission.ground_station: IN CONTACT (name) / NO CONTACT. This is the
+    ///                       spacecraft's radio pass, not our link to the cloud (that one is the warning strip). While
+    ///                       no data comes in it says "unknown", so an old "in contact" is never left on screen.
     ///   over the Earth      orbit.lat_deg, orbit.lon_deg, orbit.alt_km
     ///   solar power         power.generated_w, power.wings.wing_py/wing_my.power_w, power.battery.soc_pct
     ///                       (ICD issue 2 channel 2, section 5a; only when the power channel or a power file is used)
@@ -31,12 +34,12 @@ namespace EOSAT1
     public class StatusPanel : MonoBehaviour
     {
         public const float Width = 620f, Height = 864f;
-        const int Rows = 8;
+        const int Rows = 9;
         const float Side = 24f, TitleH = 78f, RowGap = 16f, LabelGap = 2f;
         const float WingTextW = 300f, BarX = Side + 316f, BarWidth = 250f, BarH = 16f;
 
-        /// <summary>Order on screen (row numbers as in ValueText): sunlight, wing, wing, antenna, attitude, mission, position, power.</summary>
-        static readonly int[] DisplayOrder = { 1, 2, 3, 4, 5, 6, 0, 7 };
+        /// <summary>Order on screen (row numbers as in ValueText): sunlight, wing, wing, antenna, attitude, mission, ground station, position, power.</summary>
+        static readonly int[] DisplayOrder = { 1, 2, 3, 4, 5, 6, 8, 0, 7 };
 
         VizController viz;
         Canvas canvas;
@@ -54,7 +57,7 @@ namespace EOSAT1
         bool eclipseStartKnown;
         DateTime eclipseStart, lastSim;
 
-        /// <summary>The texts as shown (for tests): 0 lat/lon/alt, 1 sunlight, 2 wing +Y, 3 wing -Y, 4 antenna, 5 attitude mode, 6 mission mode, 7 solar power.</summary>
+        /// <summary>The texts as shown (for tests): 0 lat/lon/alt, 1 sunlight, 2 wing +Y, 3 wing -Y, 4 antenna, 5 attitude mode, 6 mission mode, 7 solar power, 8 ground station.</summary>
         public string ValueText(int row) { return values[row] != null ? values[row].text : ""; }
         public string WarningText { get { return warnBox != null && warnBox.gameObject.activeSelf ? warnText.text : ""; } }
         public Canvas Canvas { get { return canvas; } }
@@ -148,6 +151,7 @@ namespace EOSAT1
             names[5].text = Loc.T("st_aocs");
             names[6].text = Loc.T("st_mission");
             names[7].text = Loc.T("st_power");
+            names[8].text = Loc.T("st_gs");
             shownSeq = long.MinValue;   // rebuild the value texts in the new language
             Layout();
         }
@@ -285,10 +289,35 @@ namespace EOSAT1
             values[6].text = string.IsNullOrEmpty(f.ScMode) ? Loc.T("st_not_sent")
                 : f.ScMode + (string.IsNullOrEmpty(f.Phase) ? "" : "  (" + f.Phase.Replace("_", "_​") + ")");
 
+            ContactText(f);
+
             // channel 2 is optional (client, 18 Nov 2026): "off" is a normal state, not missing data
             values[7].text = pw == null ? (f.Power == null && !viz.PowerOn ? Loc.T("st_power_off") : Loc.T("st_not_sent"))
                 : Loc.T("st_power_val", pw.GeneratedW, pw.ConsumedW) + (pw.HasBattery ? Loc.T("st_battery", pw.BatterySocPct) : "");
             Layout();
+        }
+
+        /// <summary>Row 8: the ground-station pass from the frame on screen; "unknown" while no data comes in.</summary>
+        void ContactText(StateFrame f)
+        {
+            Color c;
+            values[8].text = ContactLine(f, viz.Health.Level, out c);
+            values[8].color = c;
+        }
+
+        /// <summary>The ground-station text for a frame and the data health (also used by LP Test 26).</summary>
+        public static string ContactLine(StateFrame f, HealthLevel level, out Color color)
+        {
+            color = VrUi.TextColor;
+            if (level == HealthLevel.Stale || level == HealthLevel.Disconnected || f == null)
+            {
+                color = VrUi.WarnTextColor;
+                return Loc.T("st_gs_unknown");
+            }
+            if (!f.HasContact) return Loc.T("st_not_sent");
+            if (!f.InContact) return Loc.T("st_gs_out");
+            color = VrUi.GoodTextColor;
+            return string.IsNullOrEmpty(f.GroundStation) ? Loc.T("st_gs_in_any") : Loc.T("st_gs_in", f.GroundStation);
         }
 
         static string WingText(DeployInfo d)
@@ -316,6 +345,7 @@ namespace EOSAT1
             string unusual = "";
             foreach (Plausibility.Issue i in viz.Unusual) unusual += (unusual.Length > 0 ? "; " : "") + i.Text;
             if (level == shownLevel && jam == shownJam && unusual == shownUnusual && !(stale && Time.unscaledTime >= nextWarnRefresh)) return;
+            bool linkChanged = level != shownLevel;
             shownLevel = level;
             shownJam = jam;
             shownUnusual = unusual;
@@ -344,6 +374,7 @@ namespace EOSAT1
                 warnBox.rectTransform.sizeDelta = new Vector2(Width - 32f, warnHeight);
             }
 
+            if (linkChanged) ContactText(viz.CurrentFrame);     // "unknown" as soon as the data stops, back when it returns
             if (viz.CurrentFrame == null)
                 for (int i = 0; i < values.Length; i++) values[i].text = i == 1 ? Loc.T("st_no_data") : "";
             Layout();
