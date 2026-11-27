@@ -293,7 +293,7 @@ namespace EOSAT1
             { "tut_your_turn",     new[] { "Your turn:", "À vous :" } },
             { "tut_done",          new[] { "Well done!", "Bravo !" } },
             { "tut_done_item",     new[] { "(done)", "(fait)" } },
-            { "tut_back",          new[] { "Back", "Retour" } },
+            { "tut_back",          new[] { "Previous", "Précédent" } },
             { "tut_skip",          new[] { "Skip", "Passer" } },
             { "tut_exit",          new[] { "Exit tutorial", "Quitter le tutoriel" } },
             { "tut_next",          new[] { "Next", "Suivant" } },

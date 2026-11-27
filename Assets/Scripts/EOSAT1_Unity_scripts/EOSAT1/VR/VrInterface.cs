@@ -481,7 +481,7 @@ namespace EOSAT1
                 Put(Menu.ControlsCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
                 Put(Menu.TrackCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.55f);
                 Put(Home.HomeCanvas, new Vector3(0f, 0f, 1.2f), 0f, 0.8f);
-                Put(Tutorial.Canvas, new Vector3(0f, 0.37f, 1.15f), 0f, 0.5f);          // above the menu
+                Put(Tutorial.Canvas, new Vector3(0f, 0.46f, 1.15f), 0f, 0.8f);          // above the menu, readable
                 Put(Home.MissionCanvas, new Vector3(0f, 0.02f, 1.10f), 0f, 0.66f);
                 Put(Home.BackStrip, new Vector3(0f, -0.31f, 1.10f), 0f, 0.7f);
                 Put(Confirm.Canvas, new Vector3(0f, -0.02f, 1.05f), 0f, 0.8f);
