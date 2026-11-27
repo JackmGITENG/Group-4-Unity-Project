@@ -485,7 +485,7 @@ namespace EOSAT1
             for (int i = 0; i < ViewNames.Length; i++)
             {
                 GUI.backgroundColor = i == CurrentIndex ? Color.cyan : Color.white;
-                if (GUI.Button(new Rect(x, y + (h + gap) * i, w, h), ViewNames[i]))
+                if (GuiSound.Button(new Rect(x, y + (h + gap) * i, w, h), ViewNames[i]))
                     SetView(i);
             }
             GUI.backgroundColor = saved;

@@ -382,7 +382,7 @@ namespace EOSAT1
                 Color saved = GUI.backgroundColor;
                 if (i == 5 && IsPaused) GUI.backgroundColor = Color.cyan;
                 if (i == 6) GUI.backgroundColor = AtLive ? Color.green : Color.yellow;
-                if (GUI.Button(new Rect(x, y, w, height), labels[i], btn)) clicked = i;
+                if (GuiSound.Button(new Rect(x, y, w, height), labels[i], btn)) clicked = i;
                 GUI.backgroundColor = saved;
                 x += w + gap;
             }

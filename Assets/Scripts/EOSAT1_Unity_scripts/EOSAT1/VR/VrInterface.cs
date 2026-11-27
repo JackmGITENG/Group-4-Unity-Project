@@ -420,7 +420,7 @@ namespace EOSAT1
             }
             var style = new GUIStyle(GUI.skin.button) { fontSize = fs };
             float w = Mathf.Max(150f, fs * 10f), h = fs * 2f;
-            if (GUI.Button(new Rect(10f, Screen.height - 10f - h - (h + 4f) * 0f - DesktopMenuButtonLift, w, h),
+            if (GuiSound.Button(new Rect(10f, Screen.height - 10f - h - (h + 4f) * 0f - DesktopMenuButtonLift, w, h),
                     Loc.T(Menu.IsOpen ? "menu_btn_close" : "menu_btn_desktop"), style))
                 ToggleMenu();
         }

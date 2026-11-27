@@ -45,7 +45,7 @@ namespace EOSAT1
             var style = new GUIStyle(GUI.skin.button) { fontSize = fs };
             float w = Mathf.Max(200f, fs * 14f), h = fs * 2f;
             bool open = ui.ShowMissionData;
-            if (GUI.Button(new Rect(10f, VizController.OverlaySecondRowY + 30f + 4f * fs, w, h),
+            if (GuiSound.Button(new Rect(10f, VizController.OverlaySecondRowY + 30f + 4f * fs, w, h),
                     Loc.T(open ? "mission_data_close" : "mission_data_btn"), style))
                 ui.SetShowMissionData(!open);
         }

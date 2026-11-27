@@ -195,6 +195,8 @@ namespace EOSAT1
             colors.fadeDuration = 0.05f;
             b.colors = colors;
             if (onClick != null) b.onClick.AddListener(onClick);
+            b.onClick.AddListener(AudioManager.Click);              // the soft tick (27 Nov 2026), every way of pressing
+            img.gameObject.AddComponent<VrButtonSound>().button = b; // a duller tick on a greyed-out button
 
             TextMeshProUGUI t = Text(img.transform, 0, 0, w, h, label, textSize, TextAlignmentOptions.Center, TextColor);
             var rt = t.rectTransform;
@@ -403,6 +405,17 @@ namespace EOSAT1
             return t.TotalHours >= 1.0
                 ? string.Format("{0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds)
                 : string.Format("{0}:{1:00}", t.Minutes, t.Seconds);
+        }
+    }
+
+    /// <summary>A press (mouse or laser) on a greyed-out button gives the duller tick; Unity's Button ignores it.</summary>
+    public class VrButtonSound : MonoBehaviour, IPointerClickHandler
+    {
+        public Button button;
+
+        public void OnPointerClick(PointerEventData eventData)
+        {
+            if (button != null && !button.IsInteractable()) AudioManager.ClickDisabled();
         }
     }
 

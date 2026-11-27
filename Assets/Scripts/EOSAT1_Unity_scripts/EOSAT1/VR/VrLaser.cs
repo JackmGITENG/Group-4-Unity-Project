@@ -41,7 +41,7 @@ namespace EOSAT1
             Ray r = new Ray(hand.position, hand.forward);
             float best = maxLength;
             bool hitPanel = false;
-            Selectable target = null;
+            Selectable target = null, disabledUnder = null;
             Vector3 targetHit = Vector3.zero;
 
             for (int i = 0; i < panels.Count; i++)
@@ -58,14 +58,16 @@ namespace EOSAT1
                 best = d;
                 hitPanel = true;
                 target = null;
+                disabledUnder = null;
                 targetHit = hit;
                 found.Clear();
                 c.GetComponentsInChildren(false, found);          // active controls only
                 foreach (Selectable s in found)
                 {
-                    if (!s.IsInteractable()) continue;
                     var srt = (RectTransform)s.transform;
-                    if (srt.rect.Contains((Vector2)srt.InverseTransformPoint(hit))) target = s;   // last = drawn on top
+                    if (!srt.rect.Contains((Vector2)srt.InverseTransformPoint(hit))) continue;
+                    if (s.IsInteractable()) target = s;            // last = drawn on top
+                    else disabledUnder = s;
                 }
             }
 
@@ -82,6 +84,8 @@ namespace EOSAT1
             }
 
             // trigger: press what the laser is on; a slider follows the ray while the trigger is held
+            if (pressed && hovered == null && disabledUnder != null && disabledUnder.gameObject.activeInHierarchy)
+                AudioManager.ClickDisabled();                     // trigger on a greyed-out button: the duller tick
             if (pressed && hovered != null)
             {
                 var slider = hovered as Slider;

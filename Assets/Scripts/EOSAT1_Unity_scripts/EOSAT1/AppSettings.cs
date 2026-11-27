@@ -74,6 +74,12 @@ namespace EOSAT1
         public string quality = "high";
         [Tooltip("Step the preset down by itself (High -> Medium -> Low) when frames stay over the 72 fps budget for 15 s.")]
         public bool autoQuality = true;
+        [Tooltip("Sound (27 Nov 2026): all sounds on or off (Info > Sound).")]
+        public bool soundOn = true;
+        [Tooltip("The quiet background ambience on or off.")]
+        public bool ambienceOn = true;
+        [Tooltip("Overall sound volume, 0 to 1.")]
+        public float soundVolume = 0.6f;
 
         public bool HasSource { get { return source == "tcp" || source == "csv" || source == "ws"; } }
         public bool UseTcp { get { return source == "tcp"; } }

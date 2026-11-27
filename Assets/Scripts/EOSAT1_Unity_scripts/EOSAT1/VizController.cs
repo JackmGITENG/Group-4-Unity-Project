@@ -664,7 +664,7 @@ namespace EOSAT1
         {
             const float buttonWidth = 110f;
             float buttonX = Screen.width - DebugPanelWidth - 10f - 8f - buttonWidth;
-            if (GUI.Button(new Rect(buttonX, 10f, buttonWidth, 28f), "Mission", buttonStyle))
+            if (GuiSound.Button(new Rect(buttonX, 10f, buttonWidth, 28f), "Mission", buttonStyle))
                 showMission = !showMission;
 
             if (!showMission)
@@ -680,22 +680,22 @@ namespace EOSAT1
             GUILayout.Label(missionInFrench ? "Langue" : "Language");
             GUILayout.FlexibleSpace();
 
-            if (GUILayout.Button("FR", GUILayout.Width(44f)))
+            if (GuiSound.LayoutButton("FR", GUILayout.Width(44f)))
                 missionInFrench = true;
 
-            if (GUILayout.Button("EN", GUILayout.Width(44f)))
+            if (GuiSound.LayoutButton("EN", GUILayout.Width(44f)))
                 missionInFrench = false;
 
-            if (GUILayout.Button(missionInFrench ? "Fermer" : "Close", GUILayout.Width(68f)))
+            if (GuiSound.LayoutButton(missionInFrench ? "Fermer" : "Close", GUILayout.Width(68f)))
                 showMission = false;
 
             GUILayout.EndHorizontal();
             GUILayout.Space(8f);
 
-            if (GUILayout.Button(missionInFrench ? "Présentation" : "Mission briefing"))
+            if (GuiSound.LayoutButton(missionInFrench ? "Présentation" : "Mission briefing"))
                 showTechnicalSheet = false;
 
-            if (GUILayout.Button(missionInFrench ? "Fiche technique" : "Technical sheet"))
+            if (GuiSound.LayoutButton(missionInFrench ? "Fiche technique" : "Technical sheet"))
                 showTechnicalSheet = true;
 
             GUILayout.Space(10f);
@@ -820,7 +820,7 @@ namespace EOSAT1
             Color savedBg = GUI.backgroundColor;
             GUI.backgroundColor = notOk ? new Color(1f, 0.6f, 0.3f) : Color.white;
             float btnH = fs * 2f;
-            if (GUI.Button(new Rect(10f, 10f, Mathf.Max(120f, fs * 14f), btnH), label, btn))
+            if (GuiSound.Button(new Rect(10f, 10f, Mathf.Max(120f, fs * 14f), btnH), label, btn))
                 showInfo = !showInfo;
             GUI.backgroundColor = savedBg;
 

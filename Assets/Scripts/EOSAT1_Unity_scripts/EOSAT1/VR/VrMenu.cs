@@ -27,7 +27,7 @@ namespace EOSAT1
         public const float Width = 1000f, Height = 760f;
         const float Margin = 24f, PageY = 128f, PageW = Width - 2f * Margin, PageH = Height - PageY - Margin;
 
-        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink, Requests, Track }
+        enum Page { Views, Time, Show, Info, Recordings, Help, DataLink, Requests, Track, Sound }
 
         VrInterface ui;
         Canvas canvas;
@@ -178,7 +178,7 @@ namespace EOSAT1
         public void Back()
         {
             if (page == Page.Recordings) Show(Page.Time);
-            else if (page == Page.Help || page == Page.DataLink || page == Page.Requests || page == Page.Track) Show(Page.Info);
+            else if (page == Page.Help || page == Page.DataLink || page == Page.Requests || page == Page.Track || page == Page.Sound) Show(Page.Info);
             else SetOpen(false);
         }
 
@@ -199,7 +199,7 @@ namespace EOSAT1
         static Page TabOf(Page p)
         {
             if (p == Page.Recordings) return Page.Time;
-            if (p == Page.Help || p == Page.DataLink || p == Page.Requests || p == Page.Track) return Page.Info;
+            if (p == Page.Help || p == Page.DataLink || p == Page.Requests || p == Page.Track || p == Page.Sound) return Page.Info;
             return p;
         }
 
@@ -244,6 +244,7 @@ namespace EOSAT1
             BuildControlsPanel();
             BuildTrackPanel();
             BuildTrackPage(NewPage(Page.Track));
+            BuildSound(NewPage(Page.Sound));
             Relabel();
             Loc.Changed += Relabel;
         }
@@ -557,6 +558,40 @@ namespace EOSAT1
             else if (firstControl.TryGetValue(page, out first) && first != null) es.SetSelectedGameObject(first);
         }
 
+        // ------------------------------------------------------------------ Sound (Info > Sound, 27 Nov 2026)
+
+        void BuildSound(RectTransform p)
+        {
+            float y = 0f;
+            VrButton all = Btn(p, 0, y, PageW, VrUi.ButtonHeight, null, () => AudioManager.SetSoundOn(!AppSettings.Current.soundOn));
+            firstControl[Page.Sound] = all.gameObject;
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            VrButton amb = Btn(p, 0, y, PageW, VrUi.ButtonHeight, null, () => AudioManager.SetAmbienceOn(!AppSettings.Current.ambienceOn));
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            float w3 = (PageW - 2f * VrUi.Gap) / 3f;
+            VrButton down = Btn(p, 0, y, w3, VrUi.ButtonHeight, "snd_down", () => AudioManager.SetVolume(AppSettings.Current.soundVolume - 0.1f));
+            TextMeshProUGUI vol = Txt(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Center);
+            VrButton up = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "snd_up", () => AudioManager.SetVolume(AppSettings.Current.soundVolume + 0.1f));
+            y += VrUi.ButtonHeight + VrUi.Gap;
+            Txt(p, 0, y, PageW, PageH - y - VrUi.ButtonHeight - VrUi.Gap, "snd_note", VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            Name("snd_all", all);
+            Name("snd_amb", amb);
+            refreshers.Add(() =>
+            {
+                if (page != Page.Sound) return;
+                AppSettings st = AppSettings.Current;
+                all.Label = Loc.T("snd_on", Loc.T(st.soundOn ? "on" : "off"));
+                all.SetActive(st.soundOn);
+                amb.Label = Loc.T("snd_amb", Loc.T(st.ambienceOn ? "on" : "off"));
+                amb.SetActive(st.ambienceOn && st.soundOn);
+                amb.SetDisabled(!st.soundOn);
+                vol.text = Loc.T("snd_vol", st.soundVolume * 100f);
+                down.SetDisabled(!st.soundOn || st.soundVolume <= 0.001f);
+                up.SetDisabled(!st.soundOn || st.soundVolume >= 0.999f);
+            });
+        }
+
         void BuildInfo(RectTransform p)
         {
             // 25 Nov 2026: no "Language" label (the two buttons say it), no axis-names button, a way back to the
@@ -588,6 +623,7 @@ namespace EOSAT1
             y += VrUi.ButtonHeight + VrUi.Gap;
             VrButton power = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () => ui.viz.PowerOn = !ui.viz.PowerOn, VrUi.SmallText);
             Name("power", power);
+            Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "snd_btn", () => Show(Page.Sound), VrUi.SmallText);
 
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);

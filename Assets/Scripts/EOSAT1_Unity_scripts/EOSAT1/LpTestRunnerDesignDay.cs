@@ -12,7 +12,7 @@ namespace EOSAT1
     ///   Test 22  "Return to home" asks first: Stay is the default, a double press cannot leave, B = Stay, Leave leaves
     ///   Test 24  the orbit path is the same for csv, tcp and ws: no line joined across a gap, a restart or a review,
     ///            the history is rebuilt when the source changes, and the live feeds get a predicted path
-    /// (Test 21, the tutorial, and Test 23, the bad-data sound, are in their own files.)
+    /// (Test 21, the tutorial, and Test 23, sound, are in LpTestRunnerTutorial.cs and LpTestRunnerAudio.cs.)
     /// </summary>
     public partial class LpTestRunner
     {
@@ -26,21 +26,8 @@ namespace EOSAT1
             all.AppendLine("------------------------------------------------------------");
             yield return RunTutorialTest(all);
             all.AppendLine("------------------------------------------------------------");
-            if (designDayExtra != null)
-                foreach (Func<StringBuilder, IEnumerator> t in designDayExtra)
-                {
-                    yield return t(all);
-                    all.AppendLine("------------------------------------------------------------");
-                }
-        }
-
-        /// <summary>More Design Day tests (tutorial, sound) register themselves here.</summary>
-        List<Func<StringBuilder, IEnumerator>> designDayExtra;
-
-        void AddDesignDayTest(Func<StringBuilder, IEnumerator> t)
-        {
-            if (designDayExtra == null) designDayExtra = new List<Func<StringBuilder, IEnumerator>>();
-            if (!designDayExtra.Contains(t)) designDayExtra.Add(t);
+            yield return RunAudioTest(all);
+            all.AppendLine("------------------------------------------------------------");
         }
 
         bool designDayRunning;
