@@ -91,7 +91,7 @@ namespace EOSAT1
             AutoRunning = true;
             yield return WaitForInterface();
             var all = new StringBuilder();
-            all.Append(Header("all LP tests 1-20"));
+            all.Append(Header("all LP tests 1-24"));
 
             // 1, 2, 9, 3, 4, 5, 6, 10, 7 (offline)
             RunAllOffline();
@@ -106,6 +106,9 @@ namespace EOSAT1
             yield return null;
             while (ExtendedRunning) yield return null;
             all.AppendLine(report);
+
+            // 21-24, Design Day (27 Nov 2026): tutorial, return-home question, bad-data sound, orbit path parity
+            yield return RunDesignDayTests(all);
 
             string text = all.ToString();
             int pass = Count(text, "PASS"), fail = Count(text, "FAIL"), skipped = Count(text, "SKIPPED");

@@ -1184,6 +1184,7 @@ namespace EOSAT1
                 if (GUILayout.Button("Test 18   ICD issue 2: fixed flaps, power block", btn)) Run(RunIssue2);
                 if (GUILayout.Button("Test 19   client's frames: zenith stream, schema guard, wing labels", btn)) Run(RunClientFrames);
                 if (GUILayout.Button("Test 20   unrealistic values flagged (altitude, speed, jumps, power, eclipse...)", btn)) Run(RunPlausibility);
+                if (GUILayout.Button("Tests 21-24   Design Day: tutorial, return home, sound, orbit path", btn)) RunDesignDayOnly();
                 GUILayout.BeginHorizontal();
                 if (GUILayout.Button("Show 300 s", btn)) ShowMoment(300);
                 if (GUILayout.Button("Show 2500 s", btn)) ShowMoment(2500);
