@@ -36,6 +36,10 @@ namespace EOSAT1
 
         public int CurrentIndex { get; private set; }
 
+        /// <summary>Desktop only: extra camera turn after looking at the spacecraft (yaw, pitch in degrees). Set by the
+        /// VR interface while the tutorial runs; zero otherwise.</summary>
+        [System.NonSerialized] public Vector2 desktopAimOffsetDeg;
+
         public const float MinDistance = 0.8f, MaxDistance = 6f;
         /// <summary>Index of the spacecraft-fixed view and of the free view.</summary>
         public const int BodyFixedView = 2, FreeView = 3;
@@ -257,6 +261,9 @@ namespace EOSAT1
             {
                 cam.transform.position = pos;
                 cam.transform.LookAt(Vector3.zero, up);
+                // desktop tutorial (27 Nov 2026): turn the camera a little so the spacecraft sits in the free part of
+                // the screen, clear of the caption and the menu (x = yaw, y = pitch, degrees; zero otherwise)
+                if (desktopAimOffsetDeg.sqrMagnitude > 1e-6f) cam.transform.rotation *= Quaternion.Euler(desktopAimOffsetDeg.y, desktopAimOffsetDeg.x, 0f);
             }
 
             // never let the Earth hide the spacecraft: cut it away when the camera is inside it

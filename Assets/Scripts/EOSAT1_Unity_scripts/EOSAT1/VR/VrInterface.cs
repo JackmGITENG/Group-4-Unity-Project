@@ -449,8 +449,69 @@ namespace EOSAT1
 
         // ------------------------------------------------------------------ layout
 
+        // ------------------------------------------------------------------ the tutorial's framing (27 Nov 2026)
+        //
+        // During the tutorial the caption, the highlighted menu button and the spacecraft never overlap:
+        //   - the spacecraft is put TutorialDistance away (smaller, and always behind the panels);
+        //   - headset: the spacecraft is straight ahead at eye height in every view, so the caption goes above it
+        //     (about 21 degrees up, turned to face the eyes) and the menu stays below it;
+        //   - desktop: the menu goes to the left edge, the caption stays at the top, and the camera is turned a little
+        //     so the spacecraft sits in the free area on the right (worked out from the field of view and the window
+        //     shape, so it also holds on a 4:3 screen);
+        //   - the caption and the menu are fully opaque, and the old prototype panel next to the spacecraft is hidden.
+        // LP Test 29 checks the screen rectangles for every step and every view.
+
+        /// <summary>How far the spacecraft is from the viewer while the tutorial runs (metres).</summary>
+        public const float TutorialDistance = 3.2f;
+        bool tutorialFraming, oldMenuWasOn;
+
+        /// <summary>True while the tutorial's layout is in use.</summary>
+        public bool TutorialFraming { get { return tutorialFraming; } }
+
+        void ApplyTutorialFraming(bool on)
+        {
+            tutorialFraming = on;
+            if (oldMenu != null)
+            {
+                if (on) { oldMenuWasOn = oldMenu.enabled; oldMenu.enabled = false; }
+                else if (oldMenuWasOn) oldMenu.enabled = true;
+            }
+            SetOpaque(Menu.Canvas, on);
+            SetOpaque(Tutorial.Canvas, on);
+            if (cameraRig != null && !on) cameraRig.desktopAimOffsetDeg = Vector2.zero;
+        }
+
+        static void SetOpaque(Canvas c, bool opaque)
+        {
+            Transform bg = c.transform.Find("Background");
+            Image img = bg != null ? bg.GetComponent<Image>() : null;
+            if (img == null) return;
+            Color col = VrUi.PanelColor;
+            if (opaque) col.a = 1f;
+            img.color = col;
+        }
+
+        /// <summary>Headset: the caption above the spacecraft, turned down to face the eyes.</summary>
+        static readonly Vector3 TutorialCaptionHeadset = new Vector3(0f, 0.98f * Mathf.Sin(21f * Mathf.Deg2Rad), 0.98f * Mathf.Cos(21f * Mathf.Deg2Rad));
+        const float TutorialCaptionTilt = -21f, DesktopTutorialMenuScale = 0.85f, DesktopPanelZ = 1.15f;
+
+        void PlaceDesktopTutorial()
+        {
+            float hv = cam.fieldOfView * 0.5f;
+            float hh = Mathf.Atan(Mathf.Tan(hv * Mathf.Deg2Rad) * cam.aspect) * Mathf.Rad2Deg;        // half the width, degrees
+            float wM = Mathf.Atan(VrMenu.Width * 0.5f * VrUi.MetersPerPixel * DesktopTutorialMenuScale / DesktopPanelZ) * Mathf.Rad2Deg;
+            float xM = -(hh - wM - 2f);                                                              // menu centre, 2 deg from the left edge
+            Put(Menu.Canvas, new Vector3(DesktopPanelZ * Mathf.Tan(xM * Mathf.Deg2Rad), -0.02f, DesktopPanelZ), 0f, DesktopTutorialMenuScale);
+            Put(Tutorial.Canvas, new Vector3(0f, 0.46f, DesktopPanelZ), 0f, 0.8f);
+            // the spacecraft in the middle of what is left on the right, a little low (clear of the caption)
+            float xS = (xM + wM + hh) * 0.5f;
+            if (cameraRig != null) cameraRig.desktopAimOffsetDeg = new Vector2(-xS, -4f);
+        }
+
         void Place()
         {
+            bool tf = Tutorial != null && Tutorial.Running;
+            if (tf != tutorialFraming) ApplyTutorialFraming(tf);
             if (headset)
             {
                 // keep the frame lined up with the view: move it only when the rig itself has just been re-placed
@@ -469,7 +530,8 @@ namespace EOSAT1
                 Put(Menu.TrackCanvas, BigPanelPos, 0f, ControlsScale, d);
                 // start page: the home panel at eye level, its sub-pages where the controls diagram goes, Back under them
                 Put(Home.HomeCanvas, new Vector3(0f, 0.04f, 1.0f), 0f, 1f, d);
-                Put(Tutorial.Canvas, new Vector3(0f, 0.12f, 0.98f), 0f, 0.8f, d);       // above the menu, below eye level
+                if (tutorialFraming) Put(Tutorial.Canvas, TutorialCaptionHeadset, TutorialCaptionTilt, 0.8f, d);   // above the spacecraft
+                else Put(Tutorial.Canvas, new Vector3(0f, 0.12f, 0.98f), 0f, 0.8f, d);       // above the menu, below eye level
                 Put(Home.MissionCanvas, BigPanelPos, 0f, MissionScale, d);
                 Put(Home.BackStrip, new Vector3(0f, -0.25f, 1.03f), 0f, 1f, d);
                 Put(Confirm.Canvas, new Vector3(0f, -0.34f, 0.64f), 36f, 1f, d);    // in front of the menu, a little higher
@@ -498,6 +560,7 @@ namespace EOSAT1
                 Put(Status.Canvas, new Vector3(-0.78f, 0.12f, 1.25f), 0f);
                 Put(Plot.Canvas, new Vector3(0.80f, 0.27f, 1.25f), 0f, DesktopColumnScale);
                 Put(GroundTrack.Canvas, new Vector3(0.80f, -0.11f, 1.25f), 0f, DesktopColumnScale);
+                if (tutorialFraming) PlaceDesktopTutorial();
             }
         }
 
