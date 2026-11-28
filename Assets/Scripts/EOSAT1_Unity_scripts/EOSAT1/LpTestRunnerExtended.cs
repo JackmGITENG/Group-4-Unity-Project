@@ -383,7 +383,7 @@ namespace EOSAT1
             sb.AppendLine("LP4  TEST 14 - VR viewpoints (G4; DC1, DC16, DC17), mode " + xr.CurrentMode);
             sb.AppendLine("  each view is entered at each checkpoint; then the next frame (5 s later) is applied without re-entering it");
             int good = 0, total = 0;
-            bool neverTurned = true, bodyFollows = true;
+            bool neverTurned = true, bodyFollows = true, towardsSpaceFollows = true;
             for (int v = 0; v < CameraRig.ViewNames.Length; v++)
             {
                 double worstAim = 0, worstDist = 0, worstTurn = 0;
@@ -415,6 +415,14 @@ namespace EOSAT1
                         Vector3 bodyDirAfter = Quaternion.Inverse(viz.spacecraft.rotation) * (xr.Head.position - viz.spacecraft.position);
                         if (AngleDeg(bodyDirBefore, bodyDirAfter) > 0.05) bodyFollows = false;
                     }
+                    else if (v == CameraRig.TowardsSpaceView)
+                    {
+                        // "Towards space" follows the orbit (27 Nov 2026): a slow glide, the spacecraft still straight ahead
+                        Quaternion lvl = xr.Rig.rotation * Quaternion.Euler(0f, xr.Head.localEulerAngles.y, 0f);
+                        double aimAfter = AngleDeg(lvl * Vector3.forward, viz.spacecraft.position - xr.Head.position);
+                        worstTurn = Math.Max(worstTurn, turn);
+                        if (turn > 0.6 || aimAfter > 1.0) towardsSpaceFollows = false;      // the orbit turns 0.32 deg in 5 s
+                    }
                     else
                     {
                         worstTurn = Math.Max(worstTurn, turn);
@@ -423,6 +431,7 @@ namespace EOSAT1
                 }
                 sb.AppendLine(F("  view {0}: spacecraft within {1:0.000} deg of straight ahead, distance off by {2:0.0000} m{3}", CameraRig.ViewNames[v], worstAim, worstDist,
                     v == CameraRig.BodyFixedView ? "; viewer stays fixed to the spacecraft: " + (bodyFollows ? "yes" : "NO")
+                    : v == CameraRig.TowardsSpaceView ? F("; follows the orbit: glided {0:0.000} deg in 5 s, spacecraft still ahead: {1}", worstTurn, towardsSpaceFollows ? "yes" : "NO")
                                                  : F("; user turned between frames: {0:0.0000} deg", worstTurn)));
             }
 
@@ -439,9 +448,9 @@ namespace EOSAT1
 
             cameraRig.SetView(savedView);
             cameraRig.ForceHeadsetSnap();
-            bool pass = good == total && neverTurned && bodyFollows && distOk;
+            bool pass = good == total && neverTurned && bodyFollows && towardsSpaceFollows && distOk;
             sb.AppendLine(F("  criterion: spacecraft straight ahead (1 deg, 1 cm) in {0} of {1} placements, user never turned in the world-fixed views, "
-                + "fixed view follows the spacecraft  ->  {2}", good, total, Verdict(pass)));
+                + "fixed view follows the spacecraft, Towards space glides with the orbit (under 0.6 deg in 5 s)  ->  {2}", good, total, Verdict(pass)));
             sb.AppendLine("  Not covered here: comfort itself, and real head tracking. Those need a person in the headset.");
             report = sb.ToString();
         }

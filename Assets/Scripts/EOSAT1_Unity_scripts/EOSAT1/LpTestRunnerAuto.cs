@@ -107,7 +107,8 @@ namespace EOSAT1
             while (ExtendedRunning) yield return null;
             all.AppendLine(report);
 
-            // 21-24, Design Day (27 Nov 2026): tutorial, return-home question, bad-data sound, orbit path parity
+            // 21-31, Design Day (27 Nov 2026): tutorial, return-home question, bad-data sound, orbit path parity, mission start,
+            // ground station, tutorial highlights / eager user / clearance, vectors, Sun position
             yield return RunDesignDayTests(all);
 
             string text = all.ToString();

@@ -26,6 +26,20 @@ namespace EOSAT1
             all.AppendLine("------------------------------------------------------------");
             yield return RunTutorialTest(all);
             all.AppendLine("------------------------------------------------------------");
+            yield return RunMissionStartTest(all);
+            all.AppendLine("------------------------------------------------------------");
+            yield return RunContactAndLiveWingsTest(all);
+            all.AppendLine("------------------------------------------------------------");
+            yield return RunTutorialHighlightTest(all);
+            all.AppendLine("------------------------------------------------------------");
+            yield return RunTutorialEagerUserTest(all);
+            all.AppendLine("------------------------------------------------------------");
+            yield return RunTutorialClearanceTest(all);
+            all.AppendLine("------------------------------------------------------------");
+            yield return RunVectorsTest(all);
+            all.AppendLine("------------------------------------------------------------");
+            yield return RunSunPositionTest(all);
+            all.AppendLine("------------------------------------------------------------");
             yield return RunAudioTest(all);
             all.AppendLine("------------------------------------------------------------");
         }
@@ -33,7 +47,7 @@ namespace EOSAT1
         bool designDayRunning;
         public bool DesignDayRunning { get { return designDayRunning; } }
 
-        /// <summary>The IMGUI button: Tests 21-24 on their own.</summary>
+        /// <summary>The IMGUI button: Tests 21-31 on their own.</summary>
         public void RunDesignDayOnly()
         {
             if (!designDayRunning) StartCoroutine(DesignDayOnlyRoutine());
