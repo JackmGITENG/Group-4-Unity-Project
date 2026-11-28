@@ -5,6 +5,7 @@ using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
+using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace EOSAT1
@@ -14,7 +15,8 @@ namespace EOSAT1
     ///
     /// Two kinds of steps:
     ///   ACTION ("watch, then you try"): the caption names the control, the tutorial does it once or twice itself
-    ///          (Demo), then asks the user (YourTurn) and moves on only when it sees the real result of the user's
+    ///          (Demo; a press by the user during the demo ends it and counts), then asks the user (YourTurn), says
+    ///          "Well done!" for a moment and moves on by itself, but only when it sees the real result of the user's
     ///          input: the menu really opened, the view really changed, the replay really stepped back ... Never on
     ///          a timer.
     ///   INFO   one menu button is highlighted with a short caption; Next moves on.
@@ -55,6 +57,7 @@ namespace EOSAT1
             public Func<string> watch, tryText, info;
             public VrMenu.Tab? tab;
             public Func<VrButton> target;
+            public Func<VrButton> tryTarget;     // what to highlight on "your turn" when it differs (null = target)
             public Func<IEnumerator> demo;
             public Action enter;
             public readonly List<Goal> goals = new List<Goal>();
@@ -82,6 +85,8 @@ namespace EOSAT1
         public int GoalIndex { get { return goalIndex; } }
         public string BodyText { get { return body != null ? body.text : ""; } }
         public string TitleText { get { return title != null ? title.text : ""; } }
+        /// <summary>True when the Next (or Finish) button is on the caption panel: INFO steps only.</summary>
+        public bool NextButtonShown { get { return nextButton != null && nextButton.gameObject.activeSelf; } }
         /// <summary>The button highlighted now (null when none). For tests.</summary>
         public VrButton Highlighted { get; private set; }
         /// <summary>Demo speed: 1 = normal; the tests run the demos faster.</summary>
@@ -155,6 +160,9 @@ namespace EOSAT1
             phase = Phase.Info;            // Running from here on
             ui.ExtraCover = true;
             ui.EnterTutorialView();
+            // clear of the caption and the menu (VrInterface's tutorial framing); both are put back at the end
+            if (ui.cameraRig != null) ui.cameraRig.distance = VrInterface.TutorialDistance;
+            ui.ShowLabels = false;          // the 3-D "Sun" / "Earth" / axis labels would show over the caption
             UseSampleFile();
             BuildSteps();
             canvas.gameObject.SetActive(true);
@@ -226,11 +234,15 @@ namespace EOSAT1
             demoRun = doneRun = null;
         }
 
+        int enteredFrame = -10;
+
         void EnterStep(int i)
         {
             StopRuns();
             stepIndex = i;
             goalIndex = 0;
+            enteredFrame = Time.frameCount;     // the click on Next / Skip / Previous must not also end this step's demo
+            interrupted = simulatedInput = false;
             Step s = steps[i];
             if (s.tab.HasValue && ui.Menu != null) ui.Menu.OpenTab(s.tab.Value);
             if (s.enter != null) s.enter();
@@ -267,8 +279,11 @@ namespace EOSAT1
             Step s = steps[stepIndex];
             phase = Phase.YourTurn;
             goalIndex = 0;
-            if (s.target != null) SetHighlight(s.target());
-            if (s.goals.Count > 0 && s.goals[0].begin != null) s.goals[0].begin();
+            Func<VrButton> t = s.tryTarget ?? s.target;
+            if (t != null) SetHighlight(t());
+            // after an interruption the baseline was taken just before the user's own press (see Update)
+            if (!interrupted && s.goals.Count > 0 && s.goals[0].begin != null) s.goals[0].begin();
+            interrupted = false;
             RefreshText();
         }
 
@@ -278,6 +293,24 @@ namespace EOSAT1
         {
             if (!Running) return;
             if (ui.Home != null && ui.Home.IsOpen) { Finish(false); return; }   // left some other way
+
+            // The user may act while the demo is still running (27 Nov 2026). Their press ends the demo at once and
+            // counts: the first goal's starting point is taken every demo frame BEFORE any press, so the press that
+            // ended the demo is compared with the state just before it.
+            if (phase == Phase.Demo)
+            {
+                Step d = steps[stepIndex];
+                bool acted = simulatedInput || (Time.frameCount - enteredFrame > 1 && UserPressedSomething());
+                simulatedInput = false;
+                if (acted && d.goals.Count > 0)
+                {
+                    StopRuns();
+                    interrupted = true;
+                    if (ui.viz != null) ui.viz.LogNote("tutorial: the user acted during the demo of step " + (stepIndex + 1) + " (" + d.id + ")");
+                    StartYourTurn();
+                }
+                else if (d.goals.Count > 0 && d.goals[0].begin != null) d.goals[0].begin();
+            }
 
             if (phase == Phase.YourTurn)
             {
@@ -293,6 +326,24 @@ namespace EOSAT1
             if (Time.frameCount % 10 == 0) RefreshText();    // the "menu is closed" hint, live labels
             PulseHighlight();
             FollowFrame();
+        }
+
+        bool interrupted, simulatedInput;
+
+        /// <summary>Tests: behave as if the user pressed a button or key this frame (the next Update sees it).</summary>
+        public void SimulateUserInput() { simulatedInput = true; }
+
+        /// <summary>A real press this frame: a controller button, a mouse click or a key (pointing or moving the stick is not).</summary>
+        bool UserPressedSomething()
+        {
+            VrInput i = ui.Input;
+            if (i != null && (i.MenuButton.WasPressedThisFrame() || i.A.WasPressedThisFrame() || i.B.WasPressedThisFrame() || i.X.WasPressedThisFrame()
+                || i.LeftGrip.WasPressedThisFrame() || i.RightGrip.WasPressedThisFrame() || i.RightStickClick.WasPressedThisFrame()
+                || i.LeftTrigger.WasPressedThisFrame() || i.RightTrigger.WasPressedThisFrame())) return true;
+            Mouse m = Mouse.current;
+            if (m != null && (m.leftButton.wasPressedThisFrame || m.rightButton.wasPressedThisFrame)) return true;
+            Keyboard k = Keyboard.current;
+            return k != null && k.anyKey.wasPressedThisFrame;
         }
 
         IEnumerator AfterDone()
@@ -427,6 +478,7 @@ namespace EOSAT1
             s = Add("time_live", Kind.Action, "tut_live_title");
             s.tab = VrMenu.Tab.Time;
             s.target = () => Btn("go_live");
+            s.tryTarget = () => Btn("pause");       // "Go to live" is greyed out on the sample file: the user presses Play
             s.enter = () => { if (pb != null) pb.Pause(); };
             s.watch = () => Loc.T("tut_live_watch", Loc.T("go_live"), ControlNames.For(ui.Input.B));
             s.tryText = () => Loc.T("tut_live_try", Press(Loc.T("play")));
@@ -552,26 +604,87 @@ namespace EOSAT1
 
         // ------------------------------------------------------------------ highlight ring
 
+        // The ring used to be a child of the button, 16 px outside it. The Show page's buttons are only 8 px apart (the
+        // columns 14 px), so it lay on the neighbouring buttons; the buttons built after the target were drawn over parts
+        // of it (uGUI draws in hierarchy order), and so was the menu's cyan focus frame (re-parented last every frame).
+        // What stayed visible looked shifted down and left of the button (27 Nov 2026). Now the ring is the LAST child
+        // of the button's canvas, so nothing is drawn over it, it is placed from the button's own corners every frame
+        // (LateUpdate), and it sits only 4 px outside the button, inside the narrowest gap.
+
+        /// <summary>How far outside the highlighted control the ring is drawn (panel pixels).</summary>
+        public const float HighlightOutset = 4f;
+        RectTransform highlightTarget;
+        readonly Vector3[] corners = new Vector3[4];
+
         void SetHighlight(VrButton b)
         {
             Highlighted = b;
+            highlightTarget = b != null ? (RectTransform)b.transform : null;
             if (b == null) { if (highlight != null) highlight.gameObject.SetActive(false); return; }
-            var target = (RectTransform)b.transform;
+            Canvas c = b.GetComponentInParent<Canvas>(true);
+            Transform root = c != null ? c.rootCanvas.transform : b.transform.parent;
             if (highlight == null)
             {
-                highlight = VrUi.FocusFrame(target);
+                highlight = VrUi.HighlightFrame(root, HighlightOutset);
                 highlight.name = "Tutorial highlight";
                 highlightImages = highlight.GetComponentsInChildren<Image>(true);
                 foreach (Image img in highlightImages) { img.raycastTarget = false; img.color = new Color(1f, 0.82f, 0.35f, 1f); }
             }
-            highlight.SetParent(target, false);
-            highlight.anchorMin = Vector2.zero;
-            highlight.anchorMax = Vector2.one;
-            highlight.offsetMin = new Vector2(-16f, -16f);
-            highlight.offsetMax = new Vector2(16f, 16f);
-            highlight.SetAsLastSibling();
-            highlight.gameObject.SetActive(true);
+            if (highlight.parent != root) highlight.SetParent(root, false);
+            PlaceHighlight();
         }
+
+        void LateUpdate()
+        {
+            if (Running) PlaceHighlight();
+        }
+
+        /// <summary>Puts the ring round the target as drawn now, on top of everything else on that canvas.</summary>
+        void PlaceHighlight()
+        {
+            if (highlight == null) return;
+            bool show = highlightTarget != null && highlightTarget.gameObject.activeInHierarchy;
+            if (highlight.gameObject.activeSelf != show) highlight.gameObject.SetActive(show);
+            if (!show) return;
+            Rect r = TargetRectOnCanvas();
+            highlight.anchorMin = highlight.anchorMax = highlight.pivot = new Vector2(0.5f, 0.5f);
+            highlight.localRotation = Quaternion.identity;
+            highlight.localScale = Vector3.one;
+            highlight.localPosition = new Vector3(r.center.x, r.center.y, 0f);
+            highlight.sizeDelta = r.size + Vector2.one * (2f * HighlightOutset);
+            Transform parent = highlight.parent;
+            if (highlight.GetSiblingIndex() != parent.childCount - 1) highlight.SetAsLastSibling();
+        }
+
+        /// <summary>The highlighted control's rectangle in its canvas's own units (panel pixels), from its world corners.</summary>
+        Rect TargetRectOnCanvas()
+        {
+            Transform canvasT = highlight.parent;
+            highlightTarget.GetWorldCorners(corners);
+            Vector3 a = canvasT.InverseTransformPoint(corners[0]), b = canvasT.InverseTransformPoint(corners[2]);
+            return Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+        }
+
+        /// <summary>
+        /// Tests (LP Test 27): the target's rectangle and the ring's rectangle as drawn, both in the canvas's units, and
+        /// whether the ring is the last thing drawn on that canvas. False when no ring is shown.
+        /// </summary>
+        public bool HighlightGeometry(out Rect target, out Rect ring, out bool drawnLast)
+        {
+            target = ring = new Rect();
+            drawnLast = false;
+            if (highlight == null || highlightTarget == null || !highlight.gameObject.activeInHierarchy) return false;
+            target = TargetRectOnCanvas();
+            highlight.GetWorldCorners(corners);
+            Transform canvasT = highlight.parent;
+            Vector3 a = canvasT.InverseTransformPoint(corners[0]), b = canvasT.InverseTransformPoint(corners[2]);
+            ring = Rect.MinMaxRect(Mathf.Min(a.x, b.x), Mathf.Min(a.y, b.y), Mathf.Max(a.x, b.x), Mathf.Max(a.y, b.y));
+            drawnLast = highlight.GetSiblingIndex() == canvasT.childCount - 1;
+            return true;
+        }
+
+        /// <summary>The ring itself (tests, screenshots).</summary>
+        public RectTransform HighlightRing { get { return highlight; } }
 
         void PulseHighlight()
         {

@@ -297,6 +297,35 @@ namespace EOSAT1
             return frame;
         }
 
+        /// <summary>
+        /// The tutorial's highlight ring, drawn 'outset' panel pixels outside the control it marks, its rounded corners
+        /// matched to that distance (FocusFrame's are made for 7 px). The caller places and colours it.
+        /// </summary>
+        public static RectTransform HighlightFrame(Transform panel, float outset)
+        {
+            RectTransform frame = Group(panel, "Highlight Frame", 0, 0, 10, 10);
+            if (VrLook.Current.roundedCorners)
+            {
+                var go = new GameObject("Ring", typeof(RectTransform));
+                go.transform.SetParent(frame, false);
+                var ring = go.AddComponent<Image>();
+                ring.color = FocusColor;
+                ring.raycastTarget = false;
+                Stretch((RectTransform)go.transform);
+                Ring(ring, ButtonRadius + outset, true);
+            }
+            else
+            {
+                float t = Mathf.Max(3f, outset);
+                MakeEdge(frame, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, -t), new Vector2(0, 0));
+                MakeEdge(frame, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 0), new Vector2(0, t));
+                MakeEdge(frame, new Vector2(0, 0), new Vector2(0, 1), new Vector2(0, 0), new Vector2(t, 0));
+                MakeEdge(frame, new Vector2(1, 0), new Vector2(1, 1), new Vector2(-t, 0), new Vector2(0, 0));
+            }
+            frame.gameObject.SetActive(false);
+            return frame;
+        }
+
         static void MakeEdge(RectTransform parent, Vector2 min, Vector2 max, Vector2 offMin, Vector2 offMax)
         {
             var go = new GameObject("Edge", typeof(RectTransform));
