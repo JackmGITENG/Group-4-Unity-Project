@@ -122,6 +122,8 @@ namespace EOSAT1
         Color[] sunBaseColors;
         MaterialPropertyBlock sunBlock;
         float sunDiscDistance = 20000f;
+        /// <summary>How far from the spacecraft the Sun disc is drawn this frame (scene units); the Sun vector reaches it.</summary>
+        public float SunDiscDistance { get { return sunDiscDistance; } }
         static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");   // URP
         static readonly int ColorId = Shader.PropertyToID("_Color");           // built-in
         const double SunAngularDiameterDeg = 0.533;
@@ -459,6 +461,15 @@ namespace EOSAT1
         StateFrame plausibilityPrev;
         long plausibilitySeq = long.MinValue;
         readonly Dictionary<string, float> unusualLoggedAt = new Dictionary<string, float>();
+
+        /// <summary>Tests that push their own frames through ApplyFrame: forget them, so the next real frame is not
+        /// compared with a made-up one (a false "time jump" warning and its chime).</summary>
+        public void ResetPlausibility()
+        {
+            plausibilityPrev = null;
+            plausibilitySeq = long.MinValue;
+            Unusual = new List<Plausibility.Issue>();
+        }
 
         void CheckPlausibility(StateFrame f)
         {

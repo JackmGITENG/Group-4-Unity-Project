@@ -8,8 +8,11 @@ namespace EOSAT1
     ///
     ///   1  Earth behind     camera on the far side of the spacecraft from the Earth: the Earth is the backdrop
     ///                       and a spinning spacecraft is seen against a steady Earth. (fixed to the world)
-    ///   2  Opposite         camera on the Earth side, looking up through the spacecraft towards the zenith,
-    ///                       the opposite direction to view 1. (fixed to the world)
+    ///   2  Towards space    camera on the Earth side, looking up through the spacecraft towards the zenith,
+    ///                       the opposite direction to view 1. It FOLLOWS the spacecraft round its orbit (27 Nov 2026):
+    ///                       re-aimed every frame in the orbit's own axes (zenith ahead, along-track up, offset along
+    ///                       the orbit normal), so it never jumps over the poles and needs no 20-degree re-aim blink.
+    ///                       In a headset the user is glided round at the orbit's rate (about 0.06 deg/s).
     ///   3  Spacecraft-fixed camera fixed in the spacecraft's own axes, looking along the camera direction:
     ///                       the spacecraft stays still in view and the world rotates around it.
     ///   4  Free orbit       drag with the mouse to go round the spacecraft, scroll wheel to zoom.
@@ -43,6 +46,31 @@ namespace EOSAT1
         public const float MinDistance = 0.8f, MaxDistance = 6f;
         /// <summary>Index of the spacecraft-fixed view and of the free view.</summary>
         public const int BodyFixedView = 2, FreeView = 3;
+        /// <summary>Index of the "Towards space" view (follows the orbit).</summary>
+        public const int TowardsSpaceView = 1;
+
+        // the orbit's plane, from the positions seen (the pose carries no velocity): normal = r(before) x r(now)
+        Vector3 orbitNormal, normalFrom;
+        bool hasNormal;
+
+        void TrackOrbitNormal(Vector3 posKm)
+        {
+            if (normalFrom.sqrMagnitude < 1f) { normalFrom = posKm; return; }
+            if ((posKm - normalFrom).sqrMagnitude < 1f) return;           // wait for at least 1 km of motion
+            Vector3 n = Vector3.Cross(normalFrom, posKm);
+            if (n.sqrMagnitude > 1e-6f * normalFrom.sqrMagnitude * posKm.sqrMagnitude)
+            {
+                n.Normalize();
+                // time going back (a restart, a review) gives the reversed motion of the same orbit: keep the sign
+                if (hasNormal && Vector3.Dot(n, orbitNormal) < 0f) n = -n;
+                orbitNormal = n;
+                hasNormal = true;
+            }
+            normalFrom = posKm;
+        }
+
+        /// <summary>The orbit normal now (unit), or false before two positions have been seen.</summary>
+        public bool OrbitNormal(out Vector3 n) { n = orbitNormal; return hasNormal; }
 
         const float DefaultYaw = 35f;
         const float DefaultPitch = 20f;
@@ -210,11 +238,14 @@ namespace EOSAT1
                     up = SafeUp(-pos);
                     break;
                 }
-                case 1:   // opposite: from the Earth side, looking up through the spacecraft
+                case TowardsSpaceView:   // from the Earth side, looking up through the spacecraft, following the orbit
                 {
-                    Vector3 side = Perp(down);
-                    pos = down * distance + side * (0.3f * distance);
-                    up = SafeUp(-pos);
+                    Vector3 zenith = -down;
+                    Vector3 n = hasNormal ? Vector3.ProjectOnPlane(orbitNormal, zenith) : Vector3.zero;
+                    if (n.sqrMagnitude < 1e-6f) n = Perp(down);           // before the orbit is known
+                    n.Normalize();
+                    pos = down * distance + n * (0.3f * distance);
+                    up = Vector3.Cross(n, zenith).normalized;             // along-track: continuous everywhere
                     break;
                 }
                 case BodyFixedView:   // spacecraft-fixed: zenith side, looking along the camera direction (+Y local)
@@ -250,6 +281,7 @@ namespace EOSAT1
             EnsureInit();
             if (cam == null) return;
 
+            TrackOrbitNormal(p.PosKm);
             Vector3 pos, up, bodyPos, bodyUp;
             ComputeView(p, out pos, out up, out bodyPos, out bodyUp);
 
@@ -340,7 +372,8 @@ namespace EOSAT1
             bool viewChanged = snapView != CurrentIndex;
             float off = viewChanged ? 180f : Vector3.Angle(f, snapForward);
             bool userMoved = orbitVersion != snapOrbitVersion;   // the user asked to move round the spacecraft
-            bool drifted = !body && CurrentIndex != FreeView && off > ResnapAngleDeg;
+            bool follow = CurrentIndex == TowardsSpaceView;       // glides with the orbit instead of re-aiming in jumps
+            bool drifted = !body && !follow && CurrentIndex != FreeView && off > ResnapAngleDeg;
 
             if (snapView < 0 || settling)
             {
@@ -362,7 +395,7 @@ namespace EOSAT1
                     snapPending = false;
                 });
             }
-            else if (smoothMoved && !snapPending)
+            else if ((smoothMoved || follow) && !snapPending)
             {
                 // smooth free move: re-place the rig for the new angle, keeping the user's own facing from the
                 // last jump (so turning the head does not drag the view along)
