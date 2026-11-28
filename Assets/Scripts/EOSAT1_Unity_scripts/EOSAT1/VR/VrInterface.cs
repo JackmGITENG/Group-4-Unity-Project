@@ -503,9 +503,10 @@ namespace EOSAT1
             float xM = -(hh - wM - 2f);                                                              // menu centre, 2 deg from the left edge
             Put(Menu.Canvas, new Vector3(DesktopPanelZ * Mathf.Tan(xM * Mathf.Deg2Rad), -0.02f, DesktopPanelZ), 0f, DesktopTutorialMenuScale);
             Put(Tutorial.Canvas, new Vector3(0f, 0.46f, DesktopPanelZ), 0f, 0.8f);
-            // the spacecraft in the middle of what is left on the right, a little low (clear of the caption)
+            // the spacecraft in the middle of what is left on the right, low enough to clear the caption and the
+            // spin-rate plot (top right) with a margin
             float xS = (xM + wM + hh) * 0.5f;
-            if (cameraRig != null) cameraRig.desktopAimOffsetDeg = new Vector2(-xS, -4f);
+            if (cameraRig != null) cameraRig.desktopAimOffsetDeg = new Vector2(-xS, -8f);
         }
 
         void Place()

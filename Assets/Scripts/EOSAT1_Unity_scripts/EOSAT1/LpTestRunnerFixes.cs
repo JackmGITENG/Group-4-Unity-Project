@@ -440,6 +440,7 @@ namespace EOSAT1
             int checks = 0, bad = 0;
             var fails = new StringBuilder();
             float worstGap = float.MaxValue;
+            closestPanel = "";
 
             if (!ui.Home.IsOpen) ui.ShowHome();
             yield return null;
@@ -481,8 +482,10 @@ namespace EOSAT1
             tut.DemoSpeed = 1f;
             yield return new WaitForSecondsRealtime(0.3f);
             bool restored = !ui.TutorialFraming && Mathf.Abs(rig.distance - VrInterface.TutorialDistance) > 1e-3f;
-            sb.AppendLine(F("  {0} placements checked, {1} with an overlap; smallest gap between the spacecraft and a panel {2:0.0} % of the view height  {3}",
-                checks, bad, worstGap * 100f, bad == 0 && checks >= 20 ? "ok" : "FAIL"));
+            bool margin = worstGap >= 0.01f;      // at least 1 % of the view between the spacecraft and every panel
+            sb.AppendLine(F("  {0} placements checked, {1} with an overlap; smallest gap between the spacecraft and a panel {2:0.0} % of the view ({3}), at least 1 %  {4}",
+                checks, bad, worstGap * 100f, closestPanel, bad == 0 && checks >= 20 && margin ? "ok" : "FAIL"));
+            ok &= margin;
             if (fails.Length > 0) sb.Append(fails.ToString());
             sb.AppendLine(F("  after the tutorial: framing off and the distance put back ({0:0.0} m): {1}", rig.distance, restored ? "ok" : "FAIL"));
             ok &= bad == 0 && checks >= 20 && restored;
@@ -490,6 +493,8 @@ namespace EOSAT1
             sb.AppendLine("  By hand: in the headset, look at the caption in each view of the views step: the spacecraft stays below it, nothing pokes through.");
             all.AppendLine(sb.ToString());
         }
+
+        string closestPanel = "";
 
         void CheckClear(VrInterface ui, Camera cam, string where, StringBuilder fails, ref int checks, ref int bad, ref float worstGap)
         {
@@ -509,7 +514,7 @@ namespace EOSAT1
             {
                 if (kv.Value.width <= 0f) continue;
                 if (kv.Value.Overlaps(sc)) hit += (hit.Length > 0 ? ", " : "") + kv.Key;
-                else worstGap = Mathf.Min(worstGap, Gap(kv.Value, sc));
+                else { float g = Gap(kv.Value, sc); if (g < worstGap) { worstGap = g; closestPanel = kv.Key + " at " + where; } }
             }
             if (hit.Length > 0) { bad++; fails.AppendLine("    " + where + ": the spacecraft overlaps the " + hit); }
         }
