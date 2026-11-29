@@ -137,7 +137,7 @@ namespace EOSAT1
         /// <summary>Channel 2 (power) wanted; saved in the settings.</summary>
         public bool PowerOn { get { return AppSettings.Current.powerOn; } set { if (AppSettings.Current.powerOn == value) return; AppSettings.Current.powerOn = value; AppSettings.Current.Save(); StartExtras(); } }
         /// <summary>True when the camera face has pointed away from the Earth for 10 s while the data says NADIR: the stream
-        /// is probably in the +Z zenith frame while the app reads it as +Z nadir (or the other way round).</summary>
+        /// is probably not smo-vr/1 (+Z nadir), or its attitude is wrong.</summary>
         public bool FrameLooksFlipped { get; private set; }
 
         /// <summary>Radius the Earth object is scaled to: WGS84 equatorial with EarthMesh, otherwise earthRadiusKm.</summary>
@@ -209,8 +209,7 @@ namespace EOSAT1
                 live = new WsFrameSource(wsUrl);
             }
             else live = new TcpFrameSource(host, port);
-            live.InputFrame = st.LiveBodyFrame;            // files and recordings are always smo-vr/1 (+Z nadir)
-            live.SwapSideNames = st.zenithSwapsSideNames;
+            live.InputFrame = st.LiveBodyFrame;            // always smo-vr/1 (+Z nadir), like the files and recordings
             return live;
         }
 
@@ -354,7 +353,6 @@ namespace EOSAT1
                 if (p != null)
                 {
                     p.InputFrame = st.LiveBodyFrame;
-                    p.SwapSideNames = st.zenithSwapsSideNames;
                     powerSource = p;
                     powerSource.Start();
                     LogNote("power channel: " + powerSource.Description);
@@ -595,8 +593,9 @@ namespace EOSAT1
 
         /// <summary>
         /// A stream read with the wrong body frame looks fine except that, when the data says NADIR, the camera face
-        /// points at the sky (about 180 deg from the Earth). Flag it after 10 s so it can be fixed on the Data link page
-        /// (body frame nadir / zenith). Only live data is checked; the sample files are known to be +Z nadir.
+        /// points at the sky (about 180 deg from the Earth). Flag it after 10 s (the live stream is always read as smo-vr/1,
+        /// +Z nadir, so this means the stream or its attitude is wrong). Only live data is checked; the sample files are
+        /// known to be +Z nadir.
         /// Only checked in AOCS NOMINAL (Design Day): during DETUMBLE the camera face can point anywhere.
         /// </summary>
         void CheckFrameFlip(StateFrame f)
@@ -612,7 +611,7 @@ namespace EOSAT1
             if (FrameLooksFlipped && !flipNoted)
             {
                 flipNoted = true;
-                LogNote("the camera face points away from the Earth while the data says NADIR: the stream may use the other body frame (Data link page: body frame)");
+                LogNote("the camera face points away from the Earth while the data says NADIR: the stream may not be smo-vr/1 (+Z nadir), or the attitude data is wrong");
             }
         }
 

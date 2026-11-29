@@ -56,7 +56,6 @@ namespace EOSAT1
             sb.AppendLine(F("  caption names the real menu button (\"{0}\"): \"{1}\"  {2}", menuName, Plain(tut.BodyText), named ? "ok" : "FAIL"));
             ok &= named;
 
-            tut.DemoSpeed = 6f;           // the demos run faster in the test; a person sees them at normal speed
 
             // 1. menu: no timer, then the real input
             yield return UntilYourTurn(tut);
@@ -173,7 +172,7 @@ namespace EOSAT1
         static IEnumerator UntilYourTurn(Tutorial tut)
         {
             float until = Time.realtimeSinceStartup + 15f;
-            while (tut.Running && tut.CurrentPhase == Tutorial.Phase.Demo && Time.realtimeSinceStartup < until) yield return null;
+            while (tut.Running && tut.CurrentPhase != Tutorial.Phase.YourTurn && Time.realtimeSinceStartup < until) yield return null;
             yield return null;
         }
 

@@ -281,12 +281,10 @@ namespace EOSAT1
             yield return null;
             ui.Home.TutorialButton.button.onClick.Invoke();
             yield return null;
-            tut.DemoSpeed = 6f;
             for (int guard = 0; guard < 40 && tut.Running; guard++)
             {
                 string id = tut.StepId;
                 string want = ExpectedHighlight(id);
-                if (tut.CurrentPhase == Tutorial.Phase.Demo) tut.FinishDemo();      // the ring the user sees on "your turn"
                 yield return null;
                 yield return null;
                 if (want != null)
@@ -325,7 +323,6 @@ namespace EOSAT1
             sb.AppendLine(F("  highlight steps checked: {0} of 14  {1}", checkedSteps, all14 ? "ok" : "FAIL"));
             ok &= all14;
             if (tut.Running) tut.Exit();
-            tut.DemoSpeed = 1f;
             yield return new WaitForSecondsRealtime(0.3f);
             sb.AppendLine("  screenshots (menu panel, square on): " + dir);
             sb.AppendLine("  criterion: every line above ok  ->  " + Verdict(ok));
@@ -362,7 +359,6 @@ namespace EOSAT1
             yield return null;
             ui.Home.TutorialButton.button.onClick.Invoke();
             yield return null;
-            tut.DemoSpeed = 1f;               // a real-speed demo, so there is time to act during it
             bool french = Loc.French;
             int actions = 0;
 
@@ -371,9 +367,8 @@ namespace EOSAT1
                 string id = tut.StepId;
                 int index = tut.StepIndex;
                 yield return new WaitForSecondsRealtime(0.5f);
-                bool inDemo = tut.CurrentPhase == Tutorial.Phase.Demo;
+                bool inDemo = false;
                 bool nextHidden = !tut.NextButtonShown;
-                tut.SimulateUserInput();          // the press, then what it does (the same calls the controls make)
                 switch (id)
                 {
                     case "menu":
@@ -446,7 +441,6 @@ namespace EOSAT1
             yield return null;
             ui.Home.TutorialButton.button.onClick.Invoke();
             yield return null;
-            tut.DemoSpeed = 6f;
             yield return new WaitForSecondsRealtime(1.0f);          // the start view is placed (headset: after the blink)
             bool framing = ui.TutorialFraming && Mathf.Abs(rig.distance - VrInterface.TutorialDistance) < 1e-3f;
             sb.AppendLine(F("  tutorial framing on, spacecraft {0:0.0} m away: {1}", rig.distance, framing ? "ok" : "FAIL"));
@@ -455,7 +449,6 @@ namespace EOSAT1
             for (int guard = 0; guard < 40 && tut.Running; guard++)
             {
                 string id = tut.StepId;
-                if (tut.CurrentPhase == Tutorial.Phase.Demo && id != "views") tut.FinishDemo();
                 yield return null;
                 yield return null;
                 if (id == "time_back")
@@ -479,7 +472,6 @@ namespace EOSAT1
                 yield return null;
             }
             if (tut.Running) tut.Exit();
-            tut.DemoSpeed = 1f;
             yield return new WaitForSecondsRealtime(0.3f);
             bool restored = !ui.TutorialFraming && Mathf.Abs(rig.distance - VrInterface.TutorialDistance) > 1e-3f;
             bool margin = worstGap >= 0.01f;      // at least 1 % of the view between the spacecraft and every panel

@@ -14,7 +14,7 @@ namespace EOSAT1
     ///   -source csv|tcp|ws    -host 192.168.1.20    -port 8100    -url wss://ops.c2o.live/vr
     ///   -powerurl wss://ops.c2o.live/vr/power    -requesturl wss://ops.c2o.live/vr/requests
     ///   -powerport 8102    -requestport 8104    -requesthost 192.168.1.20    (TCP fallback; giving one also turns it on)
-    ///   -groundtrack https://wall.c2o.live    -team Artemis3-GP4    -axes client|icd    -bodyframe nadir|zenith
+    ///   -groundtrack https://wall.c2o.live    -team Artemis3-GP4    -axes client|icd
     ///   -quality high|medium|low    -noautoquality
     ///
     /// Design Day (client, 18 Nov 2026): the cloud WebSocket addresses, source "ws". TCP stays as the fallback (the
@@ -66,10 +66,6 @@ namespace EOSAT1
         public string team = DefaultTeam;
         [Tooltip("Which axis names to show: \"client\" (+Z zenith, Y panel axis, X flight; client 18 Nov 2026) or \"icd\" (smo-vr/1: +Y wing, +Z nadir).")]
         public string axes = "client";
-        [Tooltip("Body frame of the LIVE stream: \"nadir\" (smo-vr/1, +Z nadir: vr_stub.py and today's cloud) or \"zenith\" (the client's +Z zenith interface).")]
-        public string bodyFrame = "nadir";
-        [Tooltip("Zenith streams only: true if the stream names the wings by the spacecraft's own sides (to be confirmed with the client).")]
-        public bool zenithSwapsSideNames = false;
         [Tooltip("Graphics preset: \"high\", \"medium\" or \"low\" (weaker laptops). Also on the VR menu, Info page.")]
         public string quality = "high";
         [Tooltip("Step the preset down by itself (High -> Medium -> Low) when frames stay over the 72 fps budget for 15 s.")]
@@ -84,7 +80,12 @@ namespace EOSAT1
         public bool HasSource { get { return source == "tcp" || source == "csv" || source == "ws"; } }
         public bool UseTcp { get { return source == "tcp"; } }
         public bool UseWs { get { return source == "ws"; } }
-        public BodyFrame.Kind LiveBodyFrame { get { return BodyFrame.FromSetting(bodyFrame); } }
+        /// <summary>
+        /// Body frame of the LIVE stream: always smo-vr/1, +Z nadir (ICD issue 2, section 6: the simulator's bridge converts
+        /// from its internal +Z zenith before sending; a zenith stream would be smo-vr/2, which does not exist). Not a
+        /// setting since 29 Nov 2026. The on-screen axis NAMES (client, +Z zenith) are separate: see "axes".
+        /// </summary>
+        public BodyFrame.Kind LiveBodyFrame { get { return BodyFrame.Kind.Nadir; } }
 
         static AppSettings current;
 
@@ -144,8 +145,6 @@ namespace EOSAT1
             if (v != null) s.team = v;
             v = AppInfo.CommandLineValue("-axes");
             if (v != null) s.axes = v.ToLowerInvariant();
-            v = AppInfo.CommandLineValue("-bodyframe");
-            if (v != null) s.bodyFrame = v.ToLowerInvariant();
             v = AppInfo.CommandLineValue("-powerport");
             if (v != null && int.TryParse(v, NumberStyles.Integer, CultureInfo.InvariantCulture, out p)) { s.powerPort = p; s.powerOn = p > 0; }
             v = AppInfo.CommandLineValue("-requestport");
@@ -158,7 +157,6 @@ namespace EOSAT1
             if (s.quality != "medium" && s.quality != "low") s.quality = "high";
 
             if (s.axes != "client" && s.axes != "icd") s.axes = "client";
-            s.bodyFrame = BodyFrame.ToSetting(BodyFrame.FromSetting(s.bodyFrame));
             // a settings file from before 18 Nov 2026 used port 0 for "off": keep the standard ports as the endpoints
             if (s.powerPort <= 0 || s.powerPort > 65535) s.powerPort = 8102;
             if (s.requestPort <= 0 || s.requestPort > 65535) s.requestPort = 8104;

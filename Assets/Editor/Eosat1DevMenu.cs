@@ -46,7 +46,6 @@ namespace EOSAT1.EditorTools
             s.requestHost = "";
             s.powerOn = true;
             s.requestsAtStart = true;
-            s.bodyFrame = "nadir";
             Report(s, "vr_stub.py over TCP on 127.0.0.1 (state 8100, power 8102, requests 8104). Start tools/vr_kit/start_stub.bat first.");
         }
 
@@ -64,7 +63,6 @@ namespace EOSAT1.EditorTools
             s.requestUrl = "ws://127.0.0.1:8105/vr/requests";
             s.powerOn = true;
             s.requestsAtStart = true;
-            s.bodyFrame = "nadir";
             Report(s, "vr_stub.py over WebSocket (ws://127.0.0.1:8101/vr, :8103/vr, :8105/vr/requests). Start tools/vr_kit/start_stub.bat first.");
         }
 
@@ -82,7 +80,6 @@ namespace EOSAT1.EditorTools
             s.requestUrl = AppSettings.CloudRequestUrl;
             s.powerOn = false;
             s.requestsAtStart = false;
-            s.bodyFrame = "nadir";
             Report(s, "the cloud: " + AppSettings.CloudStateUrl + " (power and requests off until switched on in the menu).");
         }
 

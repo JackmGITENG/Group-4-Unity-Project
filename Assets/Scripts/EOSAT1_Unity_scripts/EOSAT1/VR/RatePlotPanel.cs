@@ -24,6 +24,9 @@ namespace EOSAT1
     /// is not squashed into a flat line on a +/-5 deg/s axis, and noise is not blown up either.
     /// With no data yet the axes are hidden and the panel says so ("No data yet: connect a source").
     ///
+    /// The panel starts hidden (29 Nov 2026; VrInterface.Build) and is opened from the menu (Show > Spin-rate plot).
+    /// It keeps collecting while hidden, so the last window of data is there as soon as it is opened.
+    ///
     /// The time axis is simulator time: the last 'windowSeconds' of the data that has been shown. A jump in time
     /// (scrubbing, restart, loop) starts the plot again.
     /// </summary>

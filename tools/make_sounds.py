@@ -12,7 +12,8 @@ Needs Python 3.8+ and numpy. Every sound is made from sine waves and shaped nois
                          over a 15-minute demo. Mono 22.05 kHz (streamed by Unity).
   ui_click.wav           30 ms soft "tick" for every panel button press.
   ui_click_disabled.wav  45 ms lower, duller, quieter tick for a press on a greyed-out button.
-  alert_bad.wav          gentle two-note falling chime (E5 -> C5, bell-like, about 1.4 s) when the data goes bad.
+  alert_bad.wav          when the data goes bad: two clashing tones together (a tritone, A4 + D#5) with a sharp start,
+                         two short pulses, about 0.6 s; clearly "wrong" but no louder than the old chime (29 Nov 2026).
   alert_ok.wav           one soft rising note (C5 -> G5) when the data is good again.
 
 Change a number, run the script again, and Unity re-imports the files.
@@ -129,14 +130,51 @@ def chime(notes, rate=44100, length=1.5, tau=0.38, level_db=-9.0):
     return out / np.max(np.abs(out)) * db(level_db), rate
 
 
+def rms_db(x):
+    return 20 * np.log10(max(1e-9, float(np.sqrt(np.mean(x ** 2)))))
+
+
+def wrong(rate=44100, length=0.62, level_db=-9.0, max_rms_db=None):
+    """
+    Bad data (29 Nov 2026): clearly "wrong" but not an alarm. Two tones a tritone apart (A4 + D#5) sound TOGETHER, so
+    they clash; a little odd-harmonic edge (like a soft square wave) makes it less pleasant than the old bell; a 2 ms
+    attack makes it start sharply. Two short pulses ("bup-bup"), about 0.6 s in all. Its peak is the old chime's peak,
+    and its RMS is held at or under the old chime's, so it is no louder than before.
+    """
+    n = int(rate * length)
+    t = np.arange(n) / rate
+    out = np.zeros(n)
+
+    def tone(tt, f):
+        # fundamental plus quiet 3rd and 5th harmonics, and a slight detune for a rough, beating edge
+        return (np.sin(2 * np.pi * f * tt) + 0.30 * np.sin(2 * np.pi * 3 * f * tt) + 0.12 * np.sin(2 * np.pi * 5 * f * tt)
+                + 0.35 * np.sin(2 * np.pi * (f * 1.006) * tt))
+
+    for start, dur, amp in ((0.0, 0.20, 1.0), (0.27, 0.30, 0.9)):
+        k = int(start * rate)
+        m = min(n - k, int(dur * rate))
+        tt = t[:m]
+        env = np.minimum(1.0, tt / 0.002) * np.exp(-tt / (dur * 0.55))      # 2 ms attack: a sharp start
+        env[-int(rate * 0.012):] *= np.linspace(1, 0, int(rate * 0.012))   # no click at the end of a pulse
+        out[k:k + m] += amp * env * (tone(tt, 440.0) + tone(tt, 622.25))     # A4 + D#5: a tritone
+    out[-int(rate * 0.02):] *= np.linspace(1, 0, int(rate * 0.02))
+    out = out / np.max(np.abs(out)) * db(level_db)
+    if max_rms_db is not None and rms_db(out) > max_rms_db:
+        out *= db(max_rms_db - rms_db(out))
+    return out, rate
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     print("writing to", OUT)
     write_wav("ambience_pad.wav", *ambience())
     write_wav("ui_click.wav", *click())
     write_wav("ui_click_disabled.wav", *click_disabled())
-    # bad data: E5 then C5 (a falling major third: "attention", not "alarm")
-    write_wav("alert_bad.wav", *chime([(0.0, 659.25, 1.0), (0.30, 523.25, 0.9)], length=1.5, level_db=-9.0))
+    # bad data: a short clashing tritone, no louder than the old E5 -> C5 chime (peak -9 dBFS, RMS held to the old one's)
+    old, _ = chime([(0.0, 659.25, 1.0), (0.30, 523.25, 0.9)], length=1.5, level_db=-9.0)
+    bad, rate = wrong(level_db=-9.0, max_rms_db=rms_db(old))
+    print("  alert_bad: RMS %.1f dBFS (old chime %.1f dBFS)" % (rms_db(bad), rms_db(old)))
+    write_wav("alert_bad.wav", bad, rate)
     # back to normal: C5 then G5, softer and shorter
     write_wav("alert_ok.wav", *chime([(0.0, 523.25, 0.6), (0.16, 783.99, 0.8)], length=1.0, tau=0.28, level_db=-15.0))
 

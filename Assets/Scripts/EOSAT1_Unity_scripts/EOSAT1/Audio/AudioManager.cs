@@ -8,7 +8,8 @@ namespace EOSAT1
     ///
     ///   Ambience  a soft, slow pad that loops without a seam, low by default          (Ambience group)
     ///   UI        a short soft tick on every panel button press; a duller one on a greyed-out button  (UI group)
-    ///   Alerts    a gentle two-note chime when the data goes bad, a soft note when it is good again    (Alerts group)
+    ///   Alerts    a short clashing "wrong" sound when the data goes bad (the ambience ducks under it), a soft note
+    ///             when it is good again                                                                (Alerts group)
     ///
     /// The sounds are made by tools/make_sounds.py (no downloaded audio) and live in Assets/Resources/Audio, with the
     /// mixer "EOSAT1 Audio" (Master > Ambience / UI / Alerts, made by EOSAT1 > Project > Create audio mixer).
@@ -22,9 +23,13 @@ namespace EOSAT1
     {
         public const string Folder = "Audio/";
         public const string MixerName = "EOSAT1 Audio";
-        // group levels in dB (with the clip levels in make_sounds.py): the ambience is a faint bed, the chime is clear
-        public const float AmbienceDb = -17f, UiDb = -5f, AlertsDb = -1f;
+        // group levels in dB (with the clip levels in make_sounds.py): the ambience is a clearly audible bed that still sits
+        // behind the ticks and the alerts (raised from -17 dB on 29 Nov 2026), the alert is clear
+        public const float AmbienceDb = -10f, UiDb = -5f, AlertsDb = -1f;
         const float Off = -80f;
+        /// <summary>How far the ambience is lowered while the bad-data alert plays, so the alert always cuts through.</summary>
+        public const float DuckDb = -12f;
+        const float DuckAttackSeconds = 0.04f, DuckReleaseSeconds = 0.6f;
 
         public static AudioManager Instance { get; private set; }
 
@@ -212,14 +217,25 @@ namespace EOSAT1
             return v.Unusual != null && v.Unusual.Count > 0;
         }
 
+        float duckUntil = float.NegativeInfinity;
+        float duckGain = 1f;
+
+        /// <summary>The ambience's duck gain now (1 = not ducked), for the tests.</summary>
+        public float DuckGain { get { return duckGain; } }
+
         void Update()
         {
-            // the ambience fades in gently after start-up and after being switched back on
-            if (ambienceSource != null && ambienceSource.isPlaying && ambienceFade < 1f)
+            // the ambience fades in gently after start-up and after being switched back on, and ducks quickly under the
+            // bad-data alert, coming back up gently after it
+            if (ambienceSource != null && ambienceSource.isPlaying)
             {
-                ambienceFade = Mathf.Min(1f, ambienceFade + Time.unscaledDeltaTime / 4f);
+                float dt = Time.unscaledDeltaTime;
+                if (ambienceFade < 1f) ambienceFade = Mathf.Min(1f, ambienceFade + dt / 4f);
+                float duckTarget = Time.unscaledTime < duckUntil ? FromDb(DuckDb) : 1f;
+                float rate = (1f - FromDb(DuckDb)) * dt / (duckTarget < duckGain ? DuckAttackSeconds : DuckReleaseSeconds);
+                duckGain = Mathf.MoveTowards(duckGain, duckTarget, rate);
                 float target = HasExposedVolumes ? 1f : Mathf.Clamp01(AppSettings.Current.soundVolume) * FromDb(AmbienceDb);
-                ambienceSource.volume = target * ambienceFade;
+                ambienceSource.volume = target * ambienceFade * duckGain;
             }
 
             if (viz == null && Time.unscaledTime >= nextVizSearch)
@@ -239,7 +255,11 @@ namespace EOSAT1
         {
             if (isBad) BadCues++; else RecoveredCues++;
             if (viz != null) viz.LogNote(isBad ? "sound: bad-data chime" : "sound: data good again");
-            if (c != null && AppSettings.Current.soundOn) alertSource.PlayOneShot(c);
+            if (c != null && AppSettings.Current.soundOn)
+            {
+                alertSource.PlayOneShot(c);
+                if (isBad) duckUntil = Time.unscaledTime + c.length;     // the ambience steps back while it plays
+            }
         }
     }
 }

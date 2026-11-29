@@ -16,9 +16,10 @@ namespace EOSAT1
     ///   q_body_to_eci [x, y, z, w]    q_vr = q_sim (x) (1, 0, 0, 0)   = [w, z, -y, -x]
     /// Vectors in ECI (position, Sun) are not body-frame quantities and do not change.
     ///
-    /// Not yet confirmed by the client: whether the zenith stream also renames the side-dependent fields
-    /// (deploy.wing_py / wing_my, power.wings, power.body_faces) to the spacecraft's own sides. SwapSideNames
-    /// (setting "zenithSwapsSideNames", default false) covers that case without a rebuild.
+    /// Since 29 Nov 2026 the LIVE stream is always read as Nadir (ICD issue 2, section 6: the simulator's bridge converts
+    /// from its internal +Z zenith before sending; a zenith stream would be smo-vr/2, which does not exist, and its hello
+    /// is refused by FrameParser). There is no setting or menu switch any more. The conversion code below is kept (LP Test
+    /// 19 uses it). The on-screen axis NAMES (client's +Z zenith, AxisConvention) are display only and separate.
     /// </summary>
     public static class BodyFrame
     {

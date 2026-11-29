@@ -5,22 +5,25 @@ using System.Text;
 using TMPro;
 using UnityEngine;
 using UnityEngine.EventSystems;
-using UnityEngine.InputSystem;
 using UnityEngine.UI;
 
 namespace EOSAT1
 {
     /// <summary>
-    /// The interactive tutorial (27 Nov 2026), started with TUTORIAL on the start page and replayable from there.
+    /// The interactive tutorial, started with TUTORIAL on the start page and replayable from there.
     ///
-    /// Two kinds of steps:
-    ///   ACTION ("watch, then you try"): the caption names the control, the tutorial does it once or twice itself
-    ///          (Demo; a press by the user during the demo ends it and counts), then asks the user (YourTurn), says
-    ///          "Well done!" for a moment and moves on by itself, but only when it sees the real result of the user's
-    ///          input: the menu really opened, the view really changed, the replay really stepped back ... Never on
-    ///          a timer.
-    ///   INFO   one menu button is highlighted with a short caption; Next moves on.
-    /// Back / Skip / Exit tutorial are always on the caption panel.
+    /// Fully hands-on (29 Nov 2026): the tutorial never does anything for the user. Each step says what to press,
+    /// highlights the real button, and moves on only when it sees the real result of the user's own input: the menu
+    /// really opened, the Controls panel really closed, the replay really stepped back ... (never on a timer, never on
+    /// "Next"). It says "Well done!" for a moment, then goes to the next step.
+    ///
+    /// Anything that switches is taught both ways, as two separate steps ("Open the Controls panel", then "Now close
+    /// the Controls panel"). The panel steps follow the panels' own state (VrMenu.ControlsShown / TrackShown / the
+    /// page shown), so they work however the user opens or closes them: the laser, the stick and A, the mouse, the
+    /// keyboard, B / Backspace, or by closing the whole menu.
+    ///
+    /// The only step with a button to move on is the last one: Finish (back to the start page).
+    /// Previous / Skip / Exit tutorial are always on the caption panel.
     ///
     /// Button names come from the real bindings (ControlNames), so the captions are right for every controller and
     /// for the desktop. All texts are in Loc (English and French).
@@ -33,7 +36,7 @@ namespace EOSAT1
     public class Tutorial : MonoBehaviour
     {
         public enum Kind { Action, Info }
-        public enum Phase { Off, Demo, YourTurn, Done, Info }
+        public enum Phase { Off, YourTurn, Done, Info }
 
         public const float Width = 1200f, Height = 400f;
         /// <summary>Where the replay starts for the tutorial (sample file, simulator seconds since the start: nadir pointing, wings out).</summary>
@@ -54,12 +57,11 @@ namespace EOSAT1
             public string id;
             public Kind kind;
             public string titleKey;
-            public Func<string> watch, tryText, info;
+            public Func<string> text;
             public VrMenu.Tab? tab;
             public Func<VrButton> target;
-            public Func<VrButton> tryTarget;     // what to highlight on "your turn" when it differs (null = target)
-            public Func<IEnumerator> demo;
-            public Action enter;
+            /// <summary>The goal is a state ("the panel is closed"), not a change: Previous skips this step when it already holds.</summary>
+            public bool absolute;
             public readonly List<Goal> goals = new List<Goal>();
         }
 
@@ -72,8 +74,9 @@ namespace EOSAT1
         readonly List<Step> steps = new List<Step>();
         int stepIndex = -1, goalIndex;
         Phase phase = Phase.Off;
-        Coroutine demoRun, doneRun;
+        Coroutine doneRun;
         Snapshot saved;
+        bool menuWasOpen;
 
         public Canvas Canvas { get { return canvas; } }
         public bool Running { get { return phase != Phase.Off; } }
@@ -85,12 +88,10 @@ namespace EOSAT1
         public int GoalIndex { get { return goalIndex; } }
         public string BodyText { get { return body != null ? body.text : ""; } }
         public string TitleText { get { return title != null ? title.text : ""; } }
-        /// <summary>True when the Next (or Finish) button is on the caption panel: INFO steps only.</summary>
+        /// <summary>True when the Finish button is on the caption panel: the last step only.</summary>
         public bool NextButtonShown { get { return nextButton != null && nextButton.gameObject.activeSelf; } }
         /// <summary>The button highlighted now (null when none). For tests.</summary>
         public VrButton Highlighted { get; private set; }
-        /// <summary>Demo speed: 1 = normal; the tests run the demos faster.</summary>
-        public float DemoSpeed = 1f;
 
         public static Tutorial Create(VrInterface ui, Camera eventCamera)
         {
@@ -166,6 +167,7 @@ namespace EOSAT1
             UseSampleFile();
             BuildSteps();
             canvas.gameObject.SetActive(true);
+            menuWasOpen = ui.Menu != null && ui.Menu.IsOpen;
             if (ui.viz != null) ui.viz.LogNote("tutorial started");
             EnterStep(0);
         }
@@ -221,129 +223,60 @@ namespace EOSAT1
 
         public void Skip() { Next(); }
 
+        /// <summary>Previous: the step before, skipping "close it" steps that are already done (the panel is closed).</summary>
         public void Back()
         {
             if (!Running) return;
-            EnterStep(Mathf.Max(0, stepIndex - 1));
+            int i = stepIndex - 1;
+            while (i > 0 && steps[i].absolute && steps[i].goals.Count > 0 && steps[i].goals[0].check()) i--;
+            EnterStep(Mathf.Max(0, i));
         }
 
         void StopRuns()
         {
-            if (demoRun != null) StopCoroutine(demoRun);
             if (doneRun != null) StopCoroutine(doneRun);
-            demoRun = doneRun = null;
+            doneRun = null;
         }
-
-        int enteredFrame = -10;
 
         void EnterStep(int i)
         {
             StopRuns();
             stepIndex = i;
             goalIndex = 0;
-            enteredFrame = Time.frameCount;     // the click on Next / Skip / Previous must not also end this step's demo
-            interrupted = simulatedInput = false;
             Step s = steps[i];
-            if (s.tab.HasValue && ui.Menu != null) ui.Menu.OpenTab(s.tab.Value);
-            if (s.enter != null) s.enter();
+            // only the page is chosen for the user, and only while the menu is open: opening it is the user's to do
+            if (s.tab.HasValue && ui.Menu != null && ui.Menu.IsOpen && ui.Menu.CurrentTab != s.tab.Value) ui.Menu.OpenTab(s.tab.Value);
             SetHighlight(s.target != null ? s.target() : null);
-            if (s.kind == Kind.Info) phase = Phase.Info;
-            else
-            {
-                phase = Phase.Demo;
-                demoRun = StartCoroutine(RunDemo(s));
-            }
+            phase = s.kind == Kind.Info ? Phase.Info : Phase.YourTurn;
+            if (s.goals.Count > 0 && s.goals[0].begin != null) s.goals[0].begin();
             Relabel();
             nextButton.gameObject.SetActive(s.kind == Kind.Info);
             EventSystem es = EventSystem.current;
             if (es != null && s.kind == Kind.Info && (ui.Menu == null || !ui.Menu.IsOpen)) es.SetSelectedGameObject(nextButton.gameObject);
         }
 
-        IEnumerator RunDemo(Step s)
-        {
-            if (s.demo != null) yield return s.demo();
-            demoRun = null;
-            StartYourTurn();
-        }
-
-        /// <summary>Tests: end the demo of the current step now and hand over to the user.</summary>
-        public void FinishDemo()
-        {
-            if (phase != Phase.Demo) return;
-            StopRuns();
-            StartYourTurn();
-        }
-
-        void StartYourTurn()
-        {
-            Step s = steps[stepIndex];
-            phase = Phase.YourTurn;
-            goalIndex = 0;
-            Func<VrButton> t = s.tryTarget ?? s.target;
-            if (t != null) SetHighlight(t());
-            // after an interruption the baseline was taken just before the user's own press (see Update)
-            if (!interrupted && s.goals.Count > 0 && s.goals[0].begin != null) s.goals[0].begin();
-            interrupted = false;
-            RefreshText();
-        }
-
-        IEnumerator Wait(float seconds) { yield return new WaitForSecondsRealtime(seconds / Mathf.Max(0.05f, DemoSpeed)); }
-
         void Update()
         {
             if (!Running) return;
             if (ui.Home != null && ui.Home.IsOpen) { Finish(false); return; }   // left some other way
 
-            // The user may act while the demo is still running (27 Nov 2026). Their press ends the demo at once and
-            // counts: the first goal's starting point is taken every demo frame BEFORE any press, so the press that
-            // ended the demo is compared with the state just before it.
-            if (phase == Phase.Demo)
-            {
-                Step d = steps[stepIndex];
-                bool acted = simulatedInput || (Time.frameCount - enteredFrame > 1 && UserPressedSomething());
-                simulatedInput = false;
-                if (acted && d.goals.Count > 0)
-                {
-                    StopRuns();
-                    interrupted = true;
-                    if (ui.viz != null) ui.viz.LogNote("tutorial: the user acted during the demo of step " + (stepIndex + 1) + " (" + d.id + ")");
-                    StartYourTurn();
-                }
-                else if (d.goals.Count > 0 && d.goals[0].begin != null) d.goals[0].begin();
-            }
+            Step s = steps[stepIndex];
 
-            if (phase == Phase.YourTurn)
+            // the user opened the menu during a step that uses one of its pages: show that page
+            bool open = ui.Menu != null && ui.Menu.IsOpen;
+            if (open && !menuWasOpen && s.tab.HasValue && ui.Menu.CurrentTab != s.tab.Value) ui.Menu.OpenTab(s.tab.Value);
+            menuWasOpen = open;
+
+            if (phase == Phase.YourTurn && goalIndex < s.goals.Count && s.goals[goalIndex].check())
             {
-                Step s = steps[stepIndex];
-                if (goalIndex < s.goals.Count && s.goals[goalIndex].check())
-                {
-                    goalIndex++;
-                    if (goalIndex < s.goals.Count) { if (s.goals[goalIndex].begin != null) s.goals[goalIndex].begin(); }
-                    else { phase = Phase.Done; doneRun = StartCoroutine(AfterDone()); }
-                    RefreshText();
-                }
+                goalIndex++;
+                if (goalIndex < s.goals.Count) { if (s.goals[goalIndex].begin != null) s.goals[goalIndex].begin(); }
+                else { phase = Phase.Done; doneRun = StartCoroutine(AfterDone()); }
+                RefreshText();
             }
             if (Time.frameCount % 10 == 0) RefreshText();    // the "menu is closed" hint, live labels
             PulseHighlight();
             FollowFrame();
-        }
-
-        bool interrupted, simulatedInput;
-
-        /// <summary>Tests: behave as if the user pressed a button or key this frame (the next Update sees it).</summary>
-        public void SimulateUserInput() { simulatedInput = true; }
-
-        /// <summary>A real press this frame: a controller button, a mouse click or a key (pointing or moving the stick is not).</summary>
-        bool UserPressedSomething()
-        {
-            VrInput i = ui.Input;
-            if (i != null && (i.MenuButton.WasPressedThisFrame() || i.A.WasPressedThisFrame() || i.B.WasPressedThisFrame() || i.X.WasPressedThisFrame()
-                || i.LeftGrip.WasPressedThisFrame() || i.RightGrip.WasPressedThisFrame() || i.RightStickClick.WasPressedThisFrame()
-                || i.LeftTrigger.WasPressedThisFrame() || i.RightTrigger.WasPressedThisFrame())) return true;
-            Mouse m = Mouse.current;
-            if (m != null && (m.leftButton.wasPressedThisFrame || m.rightButton.wasPressedThisFrame)) return true;
-            Keyboard k = Keyboard.current;
-            return k != null && k.anyKey.wasPressedThisFrame;
         }
 
         IEnumerator AfterDone()
@@ -362,33 +295,32 @@ namespace EOSAT1
             header.text = Loc.T("tut_header", stepIndex + 1, steps.Count);
             title.text = Loc.T(s.titleKey);
             var sb = new StringBuilder();
-            if (s.kind == Kind.Info) sb.Append(s.info());
-            else if (phase == Phase.Demo) sb.Append("<b>").Append(Loc.T("tut_watch")).Append("</b>  ").Append(s.watch());
+            if (s.kind == Kind.Info) sb.Append(s.text());
             else
             {
-                sb.Append("<b>").Append(Loc.T(phase == Phase.Done ? "tut_done" : "tut_your_turn")).Append("</b>  ");
-                if (phase != Phase.Done) sb.Append(s.tryText());
+                if (phase == Phase.Done) sb.Append("<b>").Append(Loc.T("tut_done")).Append("</b>");
+                else sb.Append(s.text());
                 if (s.goals.Count > 1)
                 {
                     sb.Append("\n");
                     for (int g = 0; g < s.goals.Count; g++)
                     {
                         if (g > 0) sb.Append("   ·   ");
-                        string label = Loc.T(s.goals[g].labelKey, LangName(!saved.french), LangName(saved.french));
+                        string label = Loc.T(s.goals[g].labelKey);
                         if (g < goalIndex) sb.Append("<color=#9EE0A8>").Append(label).Append(" ").Append(Loc.T("tut_done_item")).Append("</color>");
                         else if (g == goalIndex) sb.Append("<b>").Append(label).Append("</b>");
                         else sb.Append("<color=#8A93A0>").Append(label).Append("</color>");
                     }
                 }
             }
-            string hint = MenuHint(s);
+            string hint = phase == Phase.Done ? "" : MenuHint(s);
             if (hint.Length > 0) sb.Append("\n<color=#FFD199>").Append(hint).Append("</color>");
             body.text = sb.ToString();
         }
 
         string MenuHint(Step s)
         {
-            if (!s.tab.HasValue || phase == Phase.Demo || ui.Menu == null) return "";
+            if (!s.tab.HasValue || ui.Menu == null) return "";
             if (!ui.Menu.IsOpen) return Loc.T("tut_hint_menu", MenuKey());
             if (ui.Menu.CurrentTab != s.tab.Value) return Loc.T("tut_hint_tab", Loc.T(TabKey(s.tab.Value)));
             return "";
@@ -400,6 +332,7 @@ namespace EOSAT1
 
         // names of the controls, from the bindings
         string MenuKey() { return ControlNames.For(ui.Input.MenuButton); }
+        string BackKey() { return ControlNames.For(ui.Input.B); }
         string Press(string label)
         {
             return ControlNames.Headset ? Loc.T("tut_press_hs", label, ControlNames.PressName(ui.Input)) : Loc.T("tut_press_pc", label);
@@ -414,104 +347,121 @@ namespace EOSAT1
             steps.Clear();
             PlaybackController pb = ui.playback;
             CameraRig rig = ui.cameraRig;
+            VrMenu menu = ui.Menu;
+            VizController viz = ui.viz;
 
-            // 1. menu
-            Step s = Add("menu", Kind.Action, "tut_menu_title");
-            s.watch = () => Loc.T("tut_menu_watch", MenuKey());
-            s.tryText = () => Loc.T("tut_menu_try", MenuKey());
-            s.demo = () => DemoMenu();
-            GoalState(s, "tut_g_open", () => ui.Menu.IsOpen);
-            GoalState(s, "tut_g_close", () => !ui.Menu.IsOpen);
-            GoalState(s, "tut_g_open_again", () => ui.Menu.IsOpen);
+            // the menu: open it, then close it
+            Step s = Add("menu_open", Kind.Action, "tut_menu_open_title");
+            s.text = () => Loc.T("tut_menu_open_try", MenuKey());
+            AddGoal(s, "tut_g_open", () => menu.IsOpen);
 
-            // 2. views
+            s = Add("menu_close", Kind.Action, "tut_menu_close_title");
+            s.text = () => Loc.T("tut_menu_close_try", MenuKey());
+            s.absolute = true;
+            AddGoal(s, "tut_g_close", () => !menu.IsOpen);
+
+            // views (grips / , and . keys, or the Views page)
             s = Add("views", Kind.Action, "tut_views_title");
             string pc = ControlNames.Headset ? "" : "_pc";
-            s.watch = () => Loc.T("tut_views_watch" + pc, ControlNames.For(ui.Input.LeftGrip), ControlNames.For(ui.Input.RightGrip));
-            s.tryText = () => Loc.T("tut_views_try" + pc, ControlNames.For(ui.Input.LeftGrip), ControlNames.For(ui.Input.RightGrip));
-            s.demo = () => DemoViews();
+            s.text = () => Loc.T("tut_views_try" + pc, ControlNames.For(ui.Input.LeftGrip), ControlNames.For(ui.Input.RightGrip));
             for (int k = 0; k < 2; k++)
             {
                 int v0 = 0;
                 s.goals.Add(new Goal { labelKey = k == 0 ? "tut_g_view1" : "tut_g_view2", begin = () => v0 = rig != null ? rig.CurrentIndex : 0, check = () => rig != null && rig.CurrentIndex != v0 });
             }
 
-            // 3. time controls (Time page)
+            // time controls (Time page): pause, step back while paused, play, faster, slower
+            s = Add("time_pause", Kind.Action, "tut_pause_title");
+            s.tab = VrMenu.Tab.Time;
+            s.target = () => Btn("pause");
+            s.absolute = true;
+            s.text = () => Loc.T("tut_pause_try", Press(Loc.T("pause")), ControlNames.For(ui.Input.A));
+            AddGoal(s, "tut_g_paused", () => pb != null && pb.IsPaused);
+
             s = Add("time_back", Kind.Action, "tut_back_title");
             s.tab = VrMenu.Tab.Time;
             s.target = () => Btn("step_back");
-            s.enter = () => { if (pb != null) pb.Pause(); };
-            s.watch = () => Loc.T("tut_back_watch", Label("step_back"));
-            s.tryText = () => Press(Label("step_back")) + ".";
-            s.demo = () => DemoPresses("step_back", "step_back");
+            s.text = () => Loc.T("tut_back_try", Press(Label("step_back")));
             int i0 = 0;
             s.goals.Add(new Goal { labelKey = "tut_g_back", begin = () => i0 = pb != null ? pb.Index : 0, check = () => pb != null && pb.Index < i0 });
+
+            s = Add("time_play", Kind.Action, "tut_play_title");
+            s.tab = VrMenu.Tab.Time;
+            s.target = () => Btn("pause");
+            s.absolute = true;
+            s.text = () => Loc.T("tut_play_try", Press(Loc.T("play")), ControlNames.For(ui.Input.A), Loc.T("go_live"));
+            AddGoal(s, "tut_g_playing", () => pb != null && !pb.IsPaused);
 
             s = Add("time_faster", Kind.Action, "tut_faster_title");
             s.tab = VrMenu.Tab.Time;
             s.target = () => Btn("faster");
-            s.enter = () => { if (pb != null) pb.Resume(); };
-            s.watch = () => Loc.T("tut_faster_watch", Label("faster"));
-            s.tryText = () => Press(Label("faster")) + ".";
-            s.demo = () => DemoPresses("faster", "slower");
+            s.text = () => Loc.T("tut_faster_try", Press(Label("faster")));
             double sp0 = 1;
             s.goals.Add(new Goal { labelKey = "tut_g_faster", begin = () => sp0 = pb != null ? pb.Speed : 1, check = () => pb != null && pb.Speed > sp0 + 1e-6 });
 
             s = Add("time_slower", Kind.Action, "tut_slower_title");
             s.tab = VrMenu.Tab.Time;
             s.target = () => Btn("slower");
-            s.watch = () => Loc.T("tut_slower_watch", Label("slower"));
-            s.tryText = () => Press(Label("slower")) + ".";
-            s.demo = () => DemoPresses("slower", "faster");
+            s.text = () => Loc.T("tut_slower_try", Press(Label("slower")));
             double sp1 = 1;
             s.goals.Add(new Goal { labelKey = "tut_g_slower", begin = () => sp1 = pb != null ? pb.Speed : 1, check = () => pb != null && pb.Speed < sp1 - 1e-6 });
 
-            s = Add("time_pause", Kind.Action, "tut_pause_title");
-            s.tab = VrMenu.Tab.Time;
-            s.target = () => Btn("pause");
-            s.enter = () => { if (pb != null) pb.Resume(); };
-            s.watch = () => Loc.T("tut_pause_watch", Loc.T("pause"), ControlNames.For(ui.Input.A));
-            s.tryText = () => Loc.T("tut_pause_try", Press(Loc.T("pause")), ControlNames.For(ui.Input.A));
-            s.demo = () => DemoPresses("pause", "pause");
-            s.goals.Add(new Goal { labelKey = "tut_g_paused", check = () => pb != null && pb.IsPaused });
+            // display items (Show page): each switched one way, then back
+            AddFlipPair("show_plot", "tut_plot_title", VrMenu.Tab.Show, "show_plot", () => ui.ShowPlot, () => Loc.T("show_plot"), null);
+            AddFlipPair("show_stars", "tut_stars_title", VrMenu.Tab.Show, "show_stars", () => ui.ShowStars, () => Loc.T("show_stars"), null);
 
-            s = Add("time_live", Kind.Action, "tut_live_title");
-            s.tab = VrMenu.Tab.Time;
-            s.target = () => Btn("go_live");
-            s.tryTarget = () => Btn("pause");       // "Go to live" is greyed out on the sample file: the user presses Play
-            s.enter = () => { if (pb != null) pb.Pause(); };
-            s.watch = () => Loc.T("tut_live_watch", Loc.T("go_live"), ControlNames.For(ui.Input.B));
-            s.tryText = () => Loc.T("tut_live_try", Press(Loc.T("play")));
-            s.demo = () => DemoWait(3f);
-            s.goals.Add(new Goal { labelKey = "tut_g_playing", check = () => pb != null && !pb.IsPaused });
-
-            // 4. a few display items (Show page)
-            AddToggleStep("show_plot", "tut_plot_title", () => ui.ShowPlot, v => ui.SetShowPlot(v));
-            AddToggleStep("show_stars", "tut_stars_title", () => ui.ShowStars, v => ui.SetShowStars(v));
-
-            // 5. language (Info page)
+            // language (Info page): to the other language, then back
+            bool lang0 = false;
             s = Add("language", Kind.Action, "tut_lang_title");
             s.tab = VrMenu.Tab.Info;
-            s.target = () => Btn(Loc.French ? "lang_en" : "lang_fr");
-            s.watch = () => Loc.T("tut_lang_watch");
-            s.tryText = () => Loc.T("tut_lang_try", LangName(!saved.french), LangName(saved.french));
-            s.demo = () => DemoLanguage();
-            // the goal labels name the two languages: "Français" then "English" (or the other way round)
-            s.goals.Add(new Goal { labelKey = "tut_g_lang1", check = () => Loc.French != saved.french });
-            s.goals.Add(new Goal { labelKey = "tut_g_lang2", check = () => Loc.French == saved.french });
+            s.target = () => Btn(lang0 ? "lang_en" : "lang_fr");
+            s.text = () => Loc.T("tut_lang_to", LangName(!lang0), Press(LangName(!lang0)));
+            s.goals.Add(new Goal { labelKey = "tut_g_lang", begin = () => lang0 = Loc.French, check = () => Loc.French != lang0 });
 
-            // 6-9. info steps on the Info page
-            AddInfo("controls", "tut_controls_title", "help", () => Loc.T("tut_controls_info", Label("help")));
-            AddInfo("data_link", "tut_link_title", "data_link", () => Loc.T("tut_link_info", Label("data_link")));
-            AddInfo("ground_track", "tut_track_title", "track_open", () => Loc.T("tut_track_info", Label("track_open")));
-            AddInfo("quality", "tut_quality_title", "quality", () => Loc.T("tut_quality_info", Label("quality")));
-            AddInfo("flight_director", "tut_fd_title", "fd", () => Loc.T("tut_fd_info", Label("fd")));
-            AddInfo("power", "tut_power_title", "power", () => Loc.T("tut_power_info", Label("power")));
+            bool lang1 = false;
+            s = Add("language_back", Kind.Action, "tut_lang_title");
+            s.tab = VrMenu.Tab.Info;
+            s.target = () => Btn(lang1 ? "lang_en" : "lang_fr");
+            s.text = () => Loc.T("tut_lang_back", LangName(!lang1), Press(LangName(!lang1)));
+            s.goals.Add(new Goal { labelKey = "tut_g_lang", begin = () => lang1 = Loc.French, check = () => Loc.French != lang1 });
 
-            // 10. done
+            // the panels of the Info page: open each one, then close it
+            AddPanelPair("controls", "tut_controls_title", "tut_controls_close_title", "help", "help_back",
+                () => menu.ControlsShown, "tut_controls_open", "tut_controls_close");
+            AddPanelPair("data_link", "tut_link_title", "tut_link_close_title", "data_link", "link_back",
+                () => menu.DataLinkShown, "tut_link_open", "tut_link_close");
+            AddPanelPair("ground_track", "tut_track_title", "tut_track_close_title", "track_open", "track_back",
+                () => menu.TrackShown, "tut_track_open", "tut_track_close");
+
+            // graphics quality: change it, then put it back
+            if (QualityManager.Instance != null)
+            {
+                QualityManager qm = QualityManager.Instance;
+                QualityManager.Preset q0 = qm.Current;
+                s = Add("quality", Kind.Action, "tut_quality_title");
+                s.tab = VrMenu.Tab.Info;
+                s.target = () => Btn("quality");
+                s.text = () => Loc.T("tut_quality_change", Label("quality"), Press(Label("quality")));
+                s.goals.Add(new Goal { labelKey = "tut_g_quality", begin = () => q0 = qm.Current, check = () => qm.Current != q0 });
+
+                s = Add("quality_back", Kind.Action, "tut_quality_back_title");
+                s.tab = VrMenu.Tab.Info;
+                s.target = () => Btn("quality");
+                s.absolute = true;
+                s.text = () => Loc.T("tut_quality_back", Loc.T("quality_" + QualityManager.Name(saved.quality)), Press(Label("quality")));
+                AddGoal(s, "tut_g_quality", () => qm.Current == saved.quality);
+            }
+
+            // the optional channels: each switched one way, then back
+            if (viz != null)
+            {
+                AddFlipPair("flight_director", "tut_fd_title", VrMenu.Tab.Info, "fd", () => viz.RequestsOn, () => Loc.T("fd_present"), "tut_fd_desc");
+                AddFlipPair("power", "tut_power_title", VrMenu.Tab.Info, "power", () => viz.PowerOn, () => Loc.T("power_channel"), "tut_power_desc");
+            }
+
+            // done: Finish goes back to the start page
             s = Add("complete", Kind.Info, "tut_complete_title");
-            s.enter = () => { if (ui.Menu != null && ui.Menu.IsOpen) ui.Menu.SetOpen(false); };
-            s.info = () => Loc.T("tut_complete_info");
+            s.text = () => Loc.T("tut_complete_info");
         }
 
         Step Add(string id, Kind kind, string titleKey)
@@ -521,95 +471,53 @@ namespace EOSAT1
             return s;
         }
 
-        static void GoalState(Step s, string labelKey, Func<bool> check) { s.goals.Add(new Goal { labelKey = labelKey, check = check }); }
+        static void AddGoal(Step s, string labelKey, Func<bool> check) { s.goals.Add(new Goal { labelKey = labelKey, check = check }); }
 
-        void AddToggleStep(string key, string titleKey, Func<bool> get, Action<bool> set)
+        /// <summary>
+        /// A switch taught both ways, as two steps: first to the other state ("switch X on" when it is off), then back
+        /// ("now switch X back off"). Each step waits for the state to change from what it was when the step began.
+        /// </summary>
+        void AddFlipPair(string id, string titleKey, VrMenu.Tab tab, string buttonKey, Func<bool> get, Func<string> name, string descKey)
         {
-            Step s = Add(key, Kind.Action, titleKey);
-            s.tab = VrMenu.Tab.Show;
-            s.target = () => Btn(key);
-            s.enter = () => { if (!get()) set(true); };
-            s.watch = () => Loc.T("tut_toggle_watch", Loc.T(key));
-            s.tryText = () => Loc.T("tut_toggle_try", Loc.T(key), Press(Loc.T(key)));
-            s.demo = () => DemoPresses(key, key);
-            GoalState(s, "tut_g_off", () => !get());
-            GoalState(s, "tut_g_on", () => get());
+            for (int k = 0; k < 2; k++)
+            {
+                bool second = k == 1;
+                bool start = false;
+                Step s = Add(id + (second ? "_back" : ""), Kind.Action, titleKey);
+                s.tab = tab;
+                s.target = () => Btn(buttonKey);
+                s.text = () =>
+                {
+                    string key = second ? (start ? "tut_flip_back_off" : "tut_flip_back_on") : (start ? "tut_flip_off" : "tut_flip_on");
+                    string t = Loc.T(key, name(), Press(name()));
+                    return descKey != null && !second ? Loc.T(descKey) + " " + t : t;
+                };
+                s.goals.Add(new Goal { labelKey = "tut_g_switch", begin = () => start = get(), check = () => get() != start });
+            }
         }
 
-        void AddInfo(string id, string titleKey, string buttonKey, Func<string> text)
+        /// <summary>A panel (or page) of the Info page taught both ways: open it with its button, then close it again.</summary>
+        void AddPanelPair(string id, string titleKey, string closeTitleKey, string openKey, string backKey, Func<bool> shown, string openTextKey, string closeTextKey)
         {
-            Step s = Add(id, Kind.Info, titleKey);
+            Step s = Add(id, Kind.Action, titleKey);
             s.tab = VrMenu.Tab.Info;
-            s.target = () => Btn(buttonKey);
-            s.info = text;
-        }
+            s.target = () => Btn(openKey);
+            s.text = () => Loc.T(openTextKey, Label(openKey), Press(Label(openKey)));
+            AddGoal(s, "tut_g_open", shown);
 
-        // ------------------------------------------------------------------ the demos (the tutorial does it itself)
-
-        IEnumerator DemoMenu()
-        {
-            if (!ui.Menu.IsOpen) { ui.ToggleMenu(); yield return Wait(1.0f); }
-            yield return Wait(1.2f);
-            ui.ToggleMenu();                       // close
-            yield return Wait(1.4f);
-            ui.ToggleMenu();                       // open again
-            yield return Wait(1.4f);
-            ui.ToggleMenu();                       // closed: now the user opens it
-            yield return Wait(0.6f);
-        }
-
-        IEnumerator DemoViews()
-        {
-            CameraRig rig = ui.cameraRig;
-            if (rig == null) yield break;
-            int n = CameraRig.ViewNames.Length, start = rig.CurrentIndex;
-            yield return Wait(1.0f);
-            rig.SetView((start + 1) % n);
-            yield return Wait(1.8f);
-            rig.SetView((start + 2) % n);
-            yield return Wait(1.8f);
-            rig.SetView(start);
-            yield return Wait(1.0f);
-        }
-
-        IEnumerator DemoPresses(string first, string second)
-        {
-            yield return Wait(1.2f);
-            PressNamed(first);
-            yield return Wait(1.6f);
-            PressNamed(second);
-            yield return Wait(1.0f);
-        }
-
-        IEnumerator DemoWait(float seconds) { yield return Wait(seconds); }
-
-        IEnumerator DemoLanguage()
-        {
-            bool fr = saved.french;
-            yield return Wait(1.2f);
-            PressNamed(fr ? "lang_en" : "lang_fr");
-            yield return Wait(2.2f);
-            PressNamed(fr ? "lang_fr" : "lang_en");
-            yield return Wait(1.0f);
-        }
-
-        /// <summary>The demo presses the real button (same code as a laser or mouse press), with the highlight on it.</summary>
-        void PressNamed(string key)
-        {
-            VrButton b = Btn(key);
-            if (b == null) return;
-            SetHighlight(b);
-            if (b.button.IsInteractable()) b.button.onClick.Invoke();
+            // no tab here: choosing the Info page would close the panel for the user
+            s = Add(id + "_close", Kind.Action, closeTitleKey);
+            s.target = () => Btn(backKey);
+            s.absolute = true;
+            s.text = () => Loc.T(closeTextKey, Press(Label(backKey)), BackKey());
+            AddGoal(s, "tut_g_close", () => !shown());
         }
 
         // ------------------------------------------------------------------ highlight ring
 
-        // The ring used to be a child of the button, 16 px outside it. The Show page's buttons are only 8 px apart (the
-        // columns 14 px), so it lay on the neighbouring buttons; the buttons built after the target were drawn over parts
-        // of it (uGUI draws in hierarchy order), and so was the menu's cyan focus frame (re-parented last every frame).
-        // What stayed visible looked shifted down and left of the button (27 Nov 2026). Now the ring is the LAST child
-        // of the button's canvas, so nothing is drawn over it, it is placed from the button's own corners every frame
-        // (LateUpdate), and it sits only 4 px outside the button, inside the narrowest gap.
+        // The ring is the LAST child of the button's canvas, so nothing is drawn over it, it is placed from the button's
+        // own corners every frame (LateUpdate), and it sits only 4 px outside the button, inside the narrowest gap
+        // between the Show page's buttons (27 Nov 2026).
 
         /// <summary>How far outside the highlighted control the ring is drawn (panel pixels).</summary>
         public const float HighlightOutset = 4f;
@@ -636,7 +544,15 @@ namespace EOSAT1
 
         void LateUpdate()
         {
-            if (Running) PlaceHighlight();
+            if (!Running) return;
+            // the language step's target changes with the language; the others are fixed
+            Step s = stepIndex >= 0 && stepIndex < steps.Count ? steps[stepIndex] : null;
+            if (s != null && s.target != null && phase == Phase.YourTurn)
+            {
+                VrButton b = s.target();
+                if (b != Highlighted) SetHighlight(b);
+            }
+            PlaceHighlight();
         }
 
         /// <summary>Puts the ring round the target as drawn now, on top of everything else on that canvas.</summary>

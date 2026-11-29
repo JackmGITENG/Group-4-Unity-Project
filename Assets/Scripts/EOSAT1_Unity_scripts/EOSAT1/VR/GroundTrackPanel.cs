@@ -20,6 +20,11 @@ namespace EOSAT1
     ///      groundTrackSnapshotSeconds by a hidden Microsoft Edge (--headless --screenshot), shown on this panel.
     ///      View only. It uses its own Edge profile folder, so it never touches the user's browser.
     /// The URL comes from the settings (groundTrackUrl, or -groundtrack on the command line), so it changes without a rebuild.
+    ///
+    /// The page always shows the LIVE simulator, whatever data source is selected. So (29 Nov 2026, decided with Jack)
+    /// while the selected source is not live (the sample file or a recorded session) no picture is taken or shown, and
+    /// this panel and the large one (Info > Open ground track) say that the ground track is from the live simulation only.
+    /// The picture comes back as soon as a live source (cloud WebSocket or TCP) is selected again.
     /// </summary>
     public class GroundTrackPanel : MonoBehaviour
     {
@@ -51,7 +56,7 @@ namespace EOSAT1
         public string LastMessage { get; private set; }
         public bool HasPicture { get { return pictureTex != null; } }
         /// <summary>The latest picture of the page (null until one has loaded), for the large view (Info > Ground track).</summary>
-        public Texture PictureTexture { get { return pictureTex != null && picture.enabled ? pictureTex : null; } }
+        public Texture PictureTexture { get { return pictureTex != null && picture.enabled && SourceIsLive ? pictureTex : null; } }
         /// <summary>The line under the title ("Updated ..." or why there is no picture yet).</summary>
         public string StatusLine { get { return text != null ? text.text : ""; } }
 
@@ -83,11 +88,43 @@ namespace EOSAT1
 
         static string Url { get { return (AppSettings.Current.groundTrackUrl ?? "").Trim(); } }
 
+        bool subscribedToViz, lastLive = true;
+
+        VizController Viz
+        {
+            get
+            {
+                if (viz == null) viz = FindAnyObjectByType<VizController>();
+                if (viz != null && !subscribedToViz) { viz.SourceChanged += OnSourceChanged; subscribedToViz = true; }
+                return viz;
+            }
+        }
+
+        /// <summary>True while the selected data source is the live simulator (cloud WebSocket or TCP): only then does the
+        /// client's page match what is shown. False for the sample file and recorded sessions.</summary>
+        public bool SourceIsLive
+        {
+            get
+            {
+                VizController v = Viz;
+                return v == null || v.Source == null || v.Source is WsFrameSource || v.Source is TcpFrameSource;
+            }
+        }
+
+        void OnSourceChanged()
+        {
+            bool live = SourceIsLive;
+            if (live && !lastLive) { if (picture != null) picture.enabled = false; nextShotAt = 0f; shotWhen = ""; }   // no old picture: a fresh one
+            lastLive = live;
+            Refresh();
+        }
+
         void OnEnable() { if (text != null) { nextShotAt = 0f; Refresh(); } }
 
         void OnDestroy()
         {
             Loc.Changed -= Refresh;
+            if (subscribedToViz && viz != null) viz.SourceChanged -= OnSourceChanged;
             if (pictureTex != null) Destroy(pictureTex);
         }
 
@@ -109,6 +146,17 @@ namespace EOSAT1
             title.text = Loc.T("show_track");
             openButton.Label = Loc.T("track_open");
             openButton.SetDisabled(url.Length == 0);
+            if (!SourceIsLive)
+            {
+                // the page is the live simulator: it would not match the sample file or a recording, so say so instead
+                pictureBox.enabled = false;
+                picture.enabled = false;
+                openButton.gameObject.SetActive(false);
+                VrUi.Place(text.rectTransform, 24, 82, Width - 48, Height - 100);
+                text.fontSizeMax = VrUi.SmallText;
+                text.text = Loc.T("track_not_live");
+                return;
+            }
             if (url.Length == 0) { text.text = Loc.T("track_waiting"); return; }
             // with a picture on the panel, the picture is the content: just one small line about when it was taken,
             // and no "open in browser" button (no use inside the headset)
@@ -171,7 +219,9 @@ namespace EOSAT1
         public void Tick()
         {
             AppSettings st = AppSettings.Current;
-            if (!st.groundTrackSnapshot || Url.Length == 0) return;
+            bool live = SourceIsLive;
+            if (live != lastLive) OnSourceChanged();
+            if (!live || !st.groundTrackSnapshot || Url.Length == 0) return;      // no pictures of the live page for other sources
 
             // a finished picture: load it (Texture2D must be made on the main thread)
             string ready = shotReadyPath;
@@ -182,7 +232,8 @@ namespace EOSAT1
                 {
                     byte[] png = File.ReadAllBytes(ready);
                     if (pictureTex == null) pictureTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    if (pictureTex.LoadImage(png))
+                    if (!SourceIsLive) { }       // the source changed while the picture was being taken: not shown
+                    else if (pictureTex.LoadImage(png))
                     {
                         picture.texture = pictureTex;
                         picture.enabled = true;

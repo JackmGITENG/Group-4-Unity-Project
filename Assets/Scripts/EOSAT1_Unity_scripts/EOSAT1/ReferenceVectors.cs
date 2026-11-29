@@ -34,7 +34,10 @@ namespace EOSAT1
 
         // below the bloom threshold (0.9), and different from the red / green / blue of the axes
         public static readonly Color EarthColor = new Color(0.25f, 0.80f, 0.85f);   // cyan
-        public static readonly Color SunColor = new Color(0.88f, 0.72f, 0.15f);     // amber
+        // orange (29 Nov 2026; was amber, too close to the yellow sunlit orbit line): the hue of RGB (1.0, 0.55, 0.0),
+        // scaled to stay under the bloom threshold. Well apart from the red X axis (0.85, 0.20, 0.20) and the yellow
+        // orbit line (0.85, 0.72, 0.15). The arrow, its reach line and its "Sun" label all use it.
+        public static readonly Color SunColor = new Color(0.89f, 0.49f, 0.0f);      // orange
 
         Transform root, earthArrow, sunArrow;
         LineRenderer earthReach, sunReach;

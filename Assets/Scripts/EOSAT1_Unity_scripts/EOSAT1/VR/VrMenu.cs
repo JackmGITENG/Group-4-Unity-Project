@@ -15,7 +15,7 @@ namespace EOSAT1
     ///   Views   the five viewpoints, the distance, smooth / stepped free move, move round the spacecraft, re-centre
     ///   Time    pause, step, restart, speed, the timeline bar, back to live, recorded sessions
     ///   Show    switch each extra on or off (axes, arrows, orbit line, panels, stars), or all at once
-    ///   Info    language, the controls page, the data link (cloud WebSocket, TCP or sample file; body frame), the
+    ///   Info    language, the controls page, the data link (cloud WebSocket, TCP or sample file), the
     ///           frame-rate test, the axis names (client or ICD), the optional channels (flight director present /
     ///           requests page, power), and the client's ground track (opened in the PC browser)
     ///
@@ -108,6 +108,13 @@ namespace EOSAT1
 
         /// <summary>The start page shows the same controls diagram (its CONTROLS button).</summary>
         public void SetControlsVisible(bool on) { ShowControlsPanel(on); }
+
+        /// <summary>True while the controls diagram is on screen (Info > Controls), however it was opened. The tutorial follows it.</summary>
+        public bool ControlsShown { get { return controlsCanvas != null && controlsCanvas.gameObject.activeInHierarchy; } }
+        /// <summary>True while the large ground track is on screen (Info > Open ground track).</summary>
+        public bool TrackShown { get { return trackCanvas != null && trackCanvas.gameObject.activeInHierarchy; } }
+        /// <summary>True while the menu is open on the Data link page.</summary>
+        public bool DataLinkShown { get { return IsOpen && page == Page.DataLink; } }
 
         // ------------------------------------------------------------------ large ground track (Info > Ground track)
         //
@@ -534,6 +541,7 @@ namespace EOSAT1
                 RefreshNow();
             }, VrUi.SmallText);
             VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            Name("track_back", back);
             firstControl[Page.Track] = back.gameObject;
             refreshers.Add(() =>
             {
@@ -666,6 +674,7 @@ namespace EOSAT1
             // (the large ground track page, BuildTrackPage, works the same way)
             Txt(p, 0, 0, PageW, PageH - VrUi.ButtonHeight - VrUi.Gap, "help_above", VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.TopLeft);
             VrButton back = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            Name("help_back", back);
             firstControl[Page.Help] = back.gameObject;
         }
 
@@ -733,17 +742,12 @@ namespace EOSAT1
 
             VrButton host = Btn(p, 0, 98f, leftW, 80f, null, () => editingPort = false);
             VrButton port = Btn(p, 0, 188f, leftW, 80f, null, () => editingPort = true);
-            // body frame of the live stream: +Z nadir (smo-vr/1, today's feeds) or the client's +Z zenith interface
-            VrButton frame = Btn(p, 0, 278f, leftW, 80f, null, () =>
-            {
-                AppSettings st = AppSettings.Current;
-                st.bodyFrame = st.LiveBodyFrame == BodyFrame.Kind.Nadir ? "zenith" : "nadir";
-                linkMessage = Loc.T("dl_frame_note");
-            }, VrUi.SmallText);
-            Btn(p, 0, 368f, leftW, 88f, "dl_connect", Connect);
-            TextMeshProUGUI msg = Txt(p, 0, 462f, leftW, PageH - 462f - VrUi.ButtonHeight - 4f, null, 26f, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
+            // (no body-frame switch since 29 Nov 2026: the live stream is always smo-vr/1, +Z nadir, ICD issue 2 section 6)
+            Btn(p, 0, 278f, leftW, 88f, "dl_connect", Connect);
+            TextMeshProUGUI msg = Txt(p, 0, 372f, leftW, PageH - 372f - VrUi.ButtonHeight - 4f, null, 26f, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
             AutoSize(msg, 20f, 26f);
-            Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            VrButton linkBack = Btn(p, 0, PageH - VrUi.ButtonHeight, 240f, VrUi.ButtonHeight, "back", () => Show(Page.Info));
+            Name("link_back", linkBack);
 
             // number pad: big keys, no keyboard needed in the headset (TCP address and port only)
             float kx = leftW + 30f, kw = (PageW - kx - 2f * 10f) / 3f, kh = 100f;
@@ -781,9 +785,6 @@ namespace EOSAT1
                 host.SetDisabled(!tcp);
                 port.SetDisabled(!tcp);
                 foreach (VrButton k in keyButtons) k.SetDisabled(!tcp);
-                frame.Label = Loc.T("dl_frame") + ":  " + Loc.T(st.LiveBodyFrame == BodyFrame.Kind.Zenith ? "dl_frame_zenith" : "dl_frame_nadir");
-                frame.SetActive(st.LiveBodyFrame == BodyFrame.Kind.Zenith);
-                frame.SetDisabled(wantKind == VizController.SourceKind.CsvFile);
                 IFrameSource src = viz.Source;
                 string now = src != null ? Loc.T("dl_now", src.Description) + "\n" + Loc.T(src.Connected ? "dl_connected" : "dl_not_connected") : "";
                 if (src != null && !src.Connected && !string.IsNullOrEmpty(src.LastError)) now += " (" + src.LastError + ")";

@@ -141,7 +141,7 @@ namespace EOSAT1
                 if (!accepted)
                 {
                     error = SchemaErrorPrefix + " '" + schema + "' (this client reads " + SchemaPrefix
-                        + " with +Z nadir; for a +Z zenith stream set the body frame to zenith)";
+                        + ", +Z nadir: ICD issue 2, section 6)";
                     return ParseKind.Bad;
                 }
                 return ParseKind.Hello;

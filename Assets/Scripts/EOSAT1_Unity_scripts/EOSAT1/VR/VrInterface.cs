@@ -385,10 +385,12 @@ namespace EOSAT1
                 Loc.Changed += RelabelMenuButtons;
             }
 
-            // In a headset the status and the plot start visible and the menu closed (the controls page of the
+            // In a headset the status and the ground track start visible and the menu closed (the controls page of the
             // menu explains the buttons). On the desktop everything starts hidden: the desktop overlay is there.
+            // The spin-rate plot starts hidden everywhere (29 Nov 2026): Show > Spin-rate plot opens it.
             SetShowStatus(headset);
-            SetShowMissionData(headset);
+            SetShowGroundTrack(headset);
+            SetShowPlot(false);
             Menu.SetOpen(false);
 
             // the older prototype panel is replaced by these panels in a headset
