@@ -32,7 +32,7 @@ namespace EOSAT1
         [Tooltip("Live feed: how many frames to keep in memory for review (21600 = 6 hours at 1 frame per second).")]
         public int liveMemoryFrames = 21600;
 
-        static readonly double[] Speeds = { 0.25, 0.5, 1.0, 2.0, 4.0 };
+        static readonly double[] Speeds = { 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0 };   // 1x steps up to 10x, 30 Nov 2026
 
         CsvFrameSource Csv { get { return viz != null ? viz.Source as CsvFrameSource : null; } }
 
@@ -158,7 +158,7 @@ namespace EOSAT1
             viz.LogNote(paused ? "user pause" : "user resume");
         }
 
-        /// <summary>+1 = one step faster, -1 = one step slower (0.25x to 4x).</summary>
+        /// <summary>+1 = one step faster, -1 = one step slower (0.25x to 10x).</summary>
         public void ChangeSpeed(int direction)
         {
             CsvFrameSource c = Csv;

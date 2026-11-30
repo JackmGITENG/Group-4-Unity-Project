@@ -107,6 +107,12 @@ namespace EOSAT1
             }
         }
 
+        /// <summary>True while the start page (or one of its sub-pages) is open: the camera rig holds still.</summary>
+        public static bool HomeOpen
+        {
+            get { VrInterface v = current; return v != null && v.Built && v.Home != null && v.Home.IsOpen; }
+        }
+
         /// <summary>Set by the tutorial while it runs.</summary>
         public bool ExtraCover { get; set; }
 
@@ -743,8 +749,12 @@ namespace EOSAT1
 
         void StepView(int by)
         {
-            int n = CameraRig.ViewNames.Length;
-            cameraRig.SetView((cameraRig.CurrentIndex + by + n) % n);
+            // in the menu's order: Default, Facing Earth, Facing space, Facing the Sun, Free move
+            int[] order = CameraRig.DisplayOrder;
+            int n = order.Length;
+            int at = System.Array.IndexOf(order, cameraRig.CurrentIndex);
+            if (at < 0) at = 0;
+            cameraRig.SetView(order[(at + by + n) % n]);
         }
 
         /// <summary>

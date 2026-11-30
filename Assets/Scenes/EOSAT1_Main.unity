@@ -185,6 +185,7 @@ MonoBehaviour:
   widthMeters: 0.004
   visible: 1
   showLabels: 1
+  labelSize: 0.035
 --- !u!4 &179023975
 Transform:
   m_ObjectHideFlags: 0
@@ -420,6 +421,7 @@ MonoBehaviour:
   dotSpacingDeg: 1.2
   dotFraction: 0.5
   hideBehindEarth: 1
+  showPrediction: 1
   sunlitColor: {r: 0.85, g: 0.72, b: 0.15, a: 1}
   eclipseColor: {r: 0.25, g: 0.5, b: 0.85, a: 1}
 --- !u!4 &398101034
@@ -880,6 +882,7 @@ MonoBehaviour:
   showEarthVector: 1
   showSunVector: 1
   showLabels: 1
+  earthToStation: 1
 --- !u!4 &820192317
 Transform:
   m_ObjectHideFlags: 0
@@ -1834,6 +1837,12 @@ MonoBehaviour:
   orbitStepDeg: 30
   orbitStepUpDeg: 20
   zoomSpeed: 1
+  orbitRepeatDelay: 0.45
+  orbitRepeatRate: 0.35
+  pointableMenuButtons: 0
+  smoothOrbit: 0
+  smoothYawDegPerSec: 45
+  smoothPitchDegPerSec: 30
   panelDistance: 2.5
 --- !u!1001 &1746340709
 PrefabInstance:

@@ -25,6 +25,12 @@ namespace EOSAT1
     /// while the selected source is not live (the sample file or a recorded session) no picture is taken or shown, and
     /// this panel and the large one (Info > Open ground track) say that the ground track is from the live simulation only.
     /// The picture comes back as soon as a live source (cloud WebSocket or TCP) is selected again.
+    ///
+    /// 30 Nov 2026: for those sources the panel now draws its own ground track from the data instead (TrackMap): the
+    /// path so far, the next orbit, the ground stations and EOSAT-1, on a flat map of the scene's Earth.
+    /// A button on the Info page (under Map Fullscreen) swaps the two: our map on live data too, or the client's page on
+    /// the sample file (with a note that the page always shows the live simulator). A change of source puts back the
+    /// usual one (page for live, map otherwise).
     /// </summary>
     public class GroundTrackPanel : MonoBehaviour
     {
@@ -41,6 +47,24 @@ namespace EOSAT1
         Image pictureBox;
         Texture2D pictureTex;
         VrButton openButton;
+        bool swapped;              // the user swapped page <-> map with the button
+
+        /// <summary>True while the client's page is shown (live, unless swapped; or the sample file, swapped).</summary>
+        public bool ShowsClientPage { get { return SourceIsLive != swapped; } }
+
+        /// <summary>Swap between the client's page and our own map (the button on this panel and on the large one).</summary>
+        public void SwapView()
+        {
+            swapped = !swapped;
+            if (ShowsClientPage && !picture.enabled) nextShotAt = 0f;     // no picture showing: take one now
+            Refresh();
+        }
+
+        /// <summary>For the swap button (Info page): what is shown now.</summary>
+        public string SwapLabel { get { return Loc.T(ShowsClientPage ? "track_to_page" : "track_to_map"); } }
+        TrackMap ownMap;
+        /// <summary>True while the panel shows our own ground track (sample file or a recording).</summary>
+        public bool ShowsOwnMap { get { return ownMap != null && ownMap.Root.gameObject.activeSelf; } }
 
         // snapshot worker (background thread) -> main thread
         Thread worker;
@@ -56,7 +80,7 @@ namespace EOSAT1
         public string LastMessage { get; private set; }
         public bool HasPicture { get { return pictureTex != null; } }
         /// <summary>The latest picture of the page (null until one has loaded), for the large view (Info > Ground track).</summary>
-        public Texture PictureTexture { get { return pictureTex != null && picture.enabled && SourceIsLive ? pictureTex : null; } }
+        public Texture PictureTexture { get { return pictureTex != null && picture.enabled && ShowsClientPage ? pictureTex : null; } }
         /// <summary>The line under the title ("Updated ..." or why there is no picture yet).</summary>
         public string StatusLine { get { return text != null ? text.text : ""; } }
 
@@ -80,6 +104,8 @@ namespace EOSAT1
             p.picture = go.AddComponent<RawImage>();
             p.picture.raycastTarget = false;
             p.picture.enabled = false;
+            p.ownMap = TrackMap.Build(c.transform, PicX, PicY, PicW, PicH, 22f);
+            p.ownMap.SetActive(false);
 
             p.Refresh();
             Loc.Changed += p.Refresh;
@@ -115,6 +141,7 @@ namespace EOSAT1
         {
             bool live = SourceIsLive;
             if (live && !lastLive) { if (picture != null) picture.enabled = false; nextShotAt = 0f; shotWhen = ""; }   // no old picture: a fresh one
+            swapped = false;             // a new source starts on its usual view
             lastLive = live;
             Refresh();
         }
@@ -144,26 +171,30 @@ namespace EOSAT1
             text.fontSizeMax = snap ? 26f : VrUi.SmallText;
             text.lineSpacing = 6f;
             title.text = Loc.T("show_track");
-            openButton.Label = Loc.T("track_open");
+            openButton.Label = Loc.T("track_browser");
             openButton.SetDisabled(url.Length == 0);
-            if (!SourceIsLive)
+            if (!ShowsClientPage)
             {
-                // the page is the live simulator: it would not match the sample file or a recording, so say so instead
+                // the page is the live simulator: it would not match the sample file or a recording, so (30 Nov 2026)
+                // our own ground track, drawn from the data, is shown instead
                 pictureBox.enabled = false;
                 picture.enabled = false;
                 openButton.gameObject.SetActive(false);
-                VrUi.Place(text.rectTransform, 24, 82, Width - 48, Height - 100);
-                text.fontSizeMax = VrUi.SmallText;
-                text.text = Loc.T("track_not_live");
+                VrUi.Place(text.rectTransform, 24, 82, Width - 48, PicY - 86);
+                text.fontSizeMax = 26f;
+                text.text = Loc.T("track_own");
+                if (ownMap != null) { ownMap.SetActive(true); ownMap.Refresh(Viz); }
                 return;
             }
+            if (ownMap != null) ownMap.SetActive(false);
             if (url.Length == 0) { text.text = Loc.T("track_waiting"); return; }
             // with a picture on the panel, the picture is the content: just one small line about when it was taken,
             // and no "open in browser" button (no use inside the headset)
             openButton.gameObject.SetActive(!snap);
             if (snap && pictureTex != null && picture.enabled && shotError == null)
             {
-                text.text = Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds);
+                text.text = Loc.T("track_snap_at", shotWhen, AppSettings.Current.groundTrackSnapshotSeconds)
+                    + (SourceIsLive ? "" : "\n" + Loc.T("track_page_live_only"));
                 return;
             }
             string line2 = !AppSettings.Current.groundTrackSnapshot ? Loc.T("track_r_off")
@@ -187,7 +218,7 @@ namespace EOSAT1
             UnityEngine.Debug.Log("EOSAT1 ground track: opened " + url + " in the default browser");
         }
 
-        void Update() { Tick(); }
+        void Update() { Tick(); if (ShowsOwnMap) ownMap.Refresh(Viz); }
 
 
         /// <summary>The reason there is no picture, in plain words (EN / FR).</summary>
@@ -221,7 +252,7 @@ namespace EOSAT1
             AppSettings st = AppSettings.Current;
             bool live = SourceIsLive;
             if (live != lastLive) OnSourceChanged();
-            if (!live || !st.groundTrackSnapshot || Url.Length == 0) return;      // no pictures of the live page for other sources
+            if (!ShowsClientPage || !st.groundTrackSnapshot || Url.Length == 0) return;      // pictures only while the page is shown
 
             // a finished picture: load it (Texture2D must be made on the main thread)
             string ready = shotReadyPath;
@@ -232,7 +263,7 @@ namespace EOSAT1
                 {
                     byte[] png = File.ReadAllBytes(ready);
                     if (pictureTex == null) pictureTex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-                    if (!SourceIsLive) { }       // the source changed while the picture was being taken: not shown
+                    if (!ShowsClientPage) { }    // swapped to the map while the picture was being taken: not shown
                     else if (pictureTex.LoadImage(png))
                     {
                         picture.texture = pictureTex;

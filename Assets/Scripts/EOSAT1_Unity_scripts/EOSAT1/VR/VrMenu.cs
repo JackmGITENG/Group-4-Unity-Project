@@ -104,6 +104,14 @@ namespace EOSAT1
             if (controlsCanvas == null) return;
             if (on) LoadControlsPicture();
             controlsCanvas.gameObject.SetActive(on);
+            UpdatePushBack();
+        }
+
+        /// <summary>(30 Nov 2026) While a big panel (controls diagram, large ground track) is open, the spacecraft is
+        /// moved back so it is never in front of it; it comes back when the panel closes.</summary>
+        void UpdatePushBack()
+        {
+            if (ui != null && ui.cameraRig != null) ui.cameraRig.SetPushedBack(ControlsShown || TrackShown);
         }
 
         /// <summary>The start page shows the same controls diagram (its CONTROLS button).</summary>
@@ -125,6 +133,7 @@ namespace EOSAT1
         float nextTrackRefresh;
         RawImage trackImage;
         TextMeshProUGUI trackTitle, trackNote, trackStatus;
+        TrackMap trackOwnMap;      // (30 Nov 2026) our own ground track, for the sample file and recordings
 
         /// <summary>The large ground-track panel (shown with the Ground track page).</summary>
         public Canvas TrackCanvas { get { return trackCanvas; } }
@@ -146,6 +155,8 @@ namespace EOSAT1
             trackImage.raycastTarget = false;
             trackImage.enabled = false;
             trackNote = VrUi.Text(t, px + 80, py + ph * 0.5f - 120, pw - 160, 240, "", 46f, TextAlignmentOptions.Center, VrUi.DimTextColor);
+            trackOwnMap = TrackMap.Build(t, px, py, pw, ph, 34f);
+            trackOwnMap.SetActive(false);
             trackCanvas.gameObject.SetActive(false);
         }
 
@@ -154,6 +165,7 @@ namespace EOSAT1
             if (trackCanvas == null) return;
             trackCanvas.gameObject.SetActive(on);
             if (on) RefreshTrackPanel();
+            UpdatePushBack();
         }
 
         void RefreshTrackPanel()
@@ -162,12 +174,15 @@ namespace EOSAT1
             if (gt == null) return;
             if (!gt.gameObject.activeInHierarchy) gt.Tick();          // keep the pictures coming
             Texture pic = gt.PictureTexture;
+            bool own = !gt.ShowsClientPage;                      // our own map (sample / recording, or swapped)
             trackImage.texture = pic;
             trackImage.enabled = pic != null;
-            trackNote.gameObject.SetActive(pic == null);
+            trackNote.gameObject.SetActive(pic == null && !own);
+            trackOwnMap.SetActive(own);
+            if (own) trackOwnMap.Refresh(ui.viz);
             trackTitle.text = Loc.T("show_track");
             trackStatus.text = pic != null ? gt.StatusLine : "";
-            trackNote.text = pic != null ? "" : gt.StatusLine;
+            trackNote.text = pic != null || own ? "" : gt.StatusLine;
         }
 
         // ------------------------------------------------------------------ open / close / pages
@@ -339,11 +354,12 @@ namespace EOSAT1
         void BuildViews(RectTransform p)
         {
             float w = (PageW - 2f * VrUi.Gap) / 3f, h = 104f;
+            // the buttons in CameraRig.DisplayOrder (30 Nov 2026): Facing Earth, Fixed camera, Free move / Facing Sun, Fixed panels, Reset
             var viewButtons = new VrButton[5];
             for (int i = 0; i < 5; i++)
             {
-                int index = i;
-                viewButtons[i] = Btn(p, (i % 3) * (w + VrUi.Gap), (i / 3) * (h + VrUi.Gap), w, h, "view_" + i,
+                int index = CameraRig.DisplayOrder[i];
+                viewButtons[i] = Btn(p, (i % 3) * (w + VrUi.Gap), (i / 3) * (h + VrUi.Gap), w, h, "view_" + index,
                     () => { if (ui.cameraRig != null) ui.cameraRig.SetView(index); });
             }
             firstControl[Page.Views] = viewButtons[0].gameObject;
@@ -351,11 +367,8 @@ namespace EOSAT1
 
             TextMeshProUGUI hint = Txt(p, 0, 2f * (h + VrUi.Gap), PageW, 56f, null, VrUi.SmallText, VrUi.DimTextColor);
 
+            // (30 Nov 2026) the distance line is gone (closer / further is still on the left stick)
             float y = 2f * (h + VrUi.Gap) + 64f;
-            // closer / further is on the left stick (up / down), so only the distance is shown here
-            TextMeshProUGUI dist = Txt(p, 0, y, PageW, VrUi.ButtonHeight, null, VrUi.BodyText, VrUi.TextColor, TextAlignmentOptions.Center);
-
-            y += VrUi.ButtonHeight + VrUi.Gap;
             // smooth / stepped free move (replaces the "Move round the spacecraft" heading, which repeated the hint)
             VrButton moveMode = Btn(p, 0, y, PageW, 70f, null, () => ui.SmoothOrbit = !ui.SmoothOrbit, VrUi.SmallText);
             y += 78f;
@@ -380,9 +393,8 @@ namespace EOSAT1
             {
                 if (page != Page.Views || ui.cameraRig == null) return;
                 int current = ui.cameraRig.CurrentIndex;
-                for (int i = 0; i < 5; i++) viewButtons[i].SetActive(i == current);
+                for (int i = 0; i < 5; i++) viewButtons[i].SetActive(CameraRig.DisplayOrder[i] == current);
                 hint.text = Loc.T("view_" + current + "_hint");
-                dist.text = Loc.T("distance", ui.cameraRig.distance) + "     " + Loc.T("distance_stick");
                 moveMode.Label = Loc.T("move_mode", Loc.T(ui.SmoothOrbit ? "move_smooth" : "move_steps"));
             });
         }
@@ -615,7 +627,7 @@ namespace EOSAT1
             float y = VrUi.ButtonHeight + VrUi.Gap;
             Btn(p, 0, y, w3, VrUi.ButtonHeight, "help", () => Show(Page.Help));
             Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "data_link", () => Show(Page.DataLink));
-            Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "track_open", () => Show(Page.Track), VrUi.SmallText);
+            Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, "track_open", () => Show(Page.Track), VrUi.SmallText);   // "Map Fullscreen"
 
             // graphics preset for weaker laptops (task D): High -> Medium -> Low -> High, saved
             y += VrUi.ButtonHeight + VrUi.Gap;
@@ -625,13 +637,17 @@ namespace EOSAT1
             }, VrUi.SmallText);
             VrButton requests = Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "requests", () => { if (ui.viz.Requests != null) Show(Page.Requests); });
             // the optional channels (client, 18 Nov 2026)
-            VrButton fd = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => ui.viz.RequestsOn = !ui.viz.RequestsOn, VrUi.SmallText);
+            // (30 Nov 2026) under Map Fullscreen: swap the ground track between the client's page and our own map
+            // (both panels); the FD switch moved down one row
+            VrButton swap = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => { if (ui.GroundTrack != null) ui.GroundTrack.SwapView(); if (page == Page.Track) RefreshTrackPanel(); }, VrUi.SmallText);
+            Name("track_swap", swap);
             Name("quality", quality);
-            Name("fd", fd);
             y += VrUi.ButtonHeight + VrUi.Gap;
             VrButton power = Btn(p, 0, y, w3, VrUi.ButtonHeight, null, () => ui.viz.PowerOn = !ui.viz.PowerOn, VrUi.SmallText);
             Name("power", power);
             Btn(p, w3 + VrUi.Gap, y, w3, VrUi.ButtonHeight, "snd_btn", () => Show(Page.Sound), VrUi.SmallText);
+            VrButton fd = Btn(p, 2f * (w3 + VrUi.Gap), y, w3, VrUi.ButtonHeight, null, () => ui.viz.RequestsOn = !ui.viz.RequestsOn, VrUi.SmallText);
+            Name("fd", fd);
 
             y += VrUi.ButtonHeight + VrUi.Gap + 6f;
             TextMeshProUGUI info = Txt(p, 0, y, PageW, PageH - y, null, VrUi.SmallText, VrUi.DimTextColor, TextAlignmentOptions.TopLeft);
@@ -648,6 +664,8 @@ namespace EOSAT1
                 quality.SetActive(qm != null && qm.Current != QualityManager.Preset.High);
                 requests.SetDisabled(ui.viz.Requests == null);
                 fd.Label = Loc.T("fd_present") + ":  " + Loc.T(ui.viz.RequestsOn ? "on" : "off");
+                swap.Label = ui.GroundTrack != null ? Loc.T("track_swap", ui.GroundTrack.SwapLabel) : "-";
+                swap.SetDisabled(ui.GroundTrack == null);
                 fd.SetActive(ui.viz.RequestsOn);
                 power.Label = Loc.T("power_channel") + ":  " + Loc.T(ui.viz.PowerOn ? "on" : "off");
                 power.SetActive(ui.viz.PowerOn);

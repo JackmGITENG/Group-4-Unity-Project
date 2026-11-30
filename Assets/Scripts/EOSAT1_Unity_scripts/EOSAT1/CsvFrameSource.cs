@@ -20,7 +20,7 @@ namespace EOSAT1
     /// </summary>
     public class CsvFrameSource : FrameSourceBase
     {
-        static readonly double[] PlaybackSpeeds = { 0.25, 0.5, 1.0, 2.0, 4.0 };
+        static readonly double[] PlaybackSpeeds = { 0.25, 0.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0 };   // 1x steps up to 10x, 30 Nov 2026
         const int DefaultSpeedIndex = 2;
 
         struct Command
@@ -166,7 +166,7 @@ namespace EOSAT1
             connected = false;
         }
 
-        /// <summary>+1 = one step faster, -1 = one step slower (0.25x to 4x).</summary>
+        /// <summary>+1 = one step faster, -1 = one step slower (0.25x to 10x).</summary>
         public void ChangePlaybackSpeed(int direction)
         {
             speedIndex = Math.Max(0, Math.Min(PlaybackSpeeds.Length - 1, speedIndex + direction));
