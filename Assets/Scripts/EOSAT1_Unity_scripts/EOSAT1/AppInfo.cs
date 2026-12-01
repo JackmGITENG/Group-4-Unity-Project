@@ -34,6 +34,14 @@ namespace EOSAT1
             get
             {
                 if (logFolder != null) return logFolder;
+                if (Application.platform == RuntimePlatform.Android)
+                {
+                    // Quest standalone (1 Dec 2026): the app is inside its .apk, so "next to the app" cannot be written.
+                    // The app's own data folder is the normal place on Android (not a fallback, so no warning).
+                    logFolder = Path.Combine(Application.persistentDataPath, "vr_logs");
+                    try { Directory.CreateDirectory(logFolder); } catch (Exception) { logFolder = Application.persistentDataPath; }
+                    return logFolder;
+                }
                 try
                 {
                     string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "vr_logs"));

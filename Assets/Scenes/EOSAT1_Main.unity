@@ -1179,6 +1179,7 @@ GameObject:
   - component: {fileID: 965470208}
   - component: {fileID: 965470209}
   - component: {fileID: 965470210}
+  - component: {fileID: 965470211}
   m_Layer: 0
   m_Name: Controller
   m_TagString: Untagged
@@ -1267,6 +1268,22 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.SessionRecorder
   viz: {fileID: 965470208}
   recordLiveSessions: 1
+--- !u!114 &965470211
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 965470206}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: be920b5878df7ad47bb94dc90bc56008, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.NightLights
+  lightBrightness: 1.6
+  nightDarkness: 0.792
+  lightColour: {r: 1, g: 0.82, b: 0.55, a: 1}
+  cutOff: 0.08
 --- !u!1 &1093870085 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e8b7c033640226e44896c684cc29250a, type: 3}

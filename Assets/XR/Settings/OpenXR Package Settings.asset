@@ -677,6 +677,7 @@ MonoBehaviour:
   - {fileID: 4589272163816783119}
   - {fileID: 8199451992114870017}
   - {fileID: -8441274549421879045}
+  - {fileID: 5261183619308700419}
   customLoaderName: 
   m_renderMode: 1
   m_latencyOptimization: 0
@@ -985,6 +986,28 @@ MonoBehaviour:
   featureIdInternal: com.unity.openxr.feature.input.microsoftmotioncontroller
   openxrExtensionStrings: 
   company: Unity
+  priority: 0
+  targetOpenXRApiVersion: 
+  required: 0
+  customRuntimeLoaderName: 
+--- !u!114 &5261183619308700419
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3d8e2b7c9f1a4c6e9b0d5f2a8c7e1b43, type: 3}
+  m_Name: SessionStateFeature Android
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.SessionStateFeature
+  m_enabled: 0
+  nameUi: EOSAT1 session state log
+  version: 1.0.0
+  featureIdInternal: com.artemis3gp4.eosat1.sessionstate
+  openxrExtensionStrings: 
+  company: Artemis 3 - GP4
   priority: 0
   targetOpenXRApiVersion: 
   required: 0

@@ -665,7 +665,7 @@ namespace EOSAT1
                 requests.SetDisabled(ui.viz.Requests == null);
                 fd.Label = Loc.T("fd_present") + ":  " + Loc.T(ui.viz.RequestsOn ? "on" : "off");
                 swap.Label = ui.GroundTrack != null ? Loc.T("track_swap", ui.GroundTrack.SwapLabel) : "-";
-                swap.SetDisabled(ui.GroundTrack == null);
+                swap.SetDisabled(ui.GroundTrack == null || !GroundTrackPanel.PageAvailable);   // no client page on the Quest standalone app
                 fd.SetActive(ui.viz.RequestsOn);
                 power.Label = Loc.T("power_channel") + ":  " + Loc.T(ui.viz.PowerOn ? "on" : "off");
                 power.SetActive(ui.viz.PowerOn);

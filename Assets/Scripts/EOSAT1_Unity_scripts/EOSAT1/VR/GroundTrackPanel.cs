@@ -50,7 +50,16 @@ namespace EOSAT1
         bool swapped;              // the user swapped page <-> map with the button
 
         /// <summary>True while the client's page is shown (live, unless swapped; or the sample file, swapped).</summary>
-        public bool ShowsClientPage { get { return SourceIsLive != swapped; } }
+        public bool ShowsClientPage { get { return PageAvailable && SourceIsLive != swapped; } }
+
+        /// <summary>
+        /// The picture of the client's page is taken by Microsoft Edge on a Windows PC. In the Quest standalone app
+        /// (Android, 1 Dec 2026) there is no Edge, so the panel always shows our own map there and the swap button is off.
+        /// </summary>
+        public static bool PageAvailable
+        {
+            get { return Application.platform == RuntimePlatform.WindowsPlayer || Application.platform == RuntimePlatform.WindowsEditor; }
+        }
 
         /// <summary>Swap between the client's page and our own map (the button on this panel and on the large one).</summary>
         public void SwapView()

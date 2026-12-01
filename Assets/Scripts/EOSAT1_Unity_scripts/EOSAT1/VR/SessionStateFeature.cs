@@ -24,7 +24,7 @@ namespace EOSAT1
         Desc = "Logs OpenXR session state changes (focus lost / regained) for the EOSAT-1 VR app and re-applies the view.",
         Company = "Artemis 3 - GP4",
         Version = "1.0.0",
-        BuildTargetGroups = new[] { BuildTargetGroup.Standalone },
+        BuildTargetGroups = new[] { BuildTargetGroup.Standalone, BuildTargetGroup.Android },   // Android: Quest standalone (1 Dec 2026)
         FeatureId = FeatureId
     )]
 #endif
