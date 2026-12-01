@@ -10,6 +10,8 @@
 /[Uu]ser[Ss]ettings/
 /[Mm]emoryCaptures/
 /[Rr]ecordings/
+/.utmp/
+/quest_log.txt
 
 # Editor / IDE files (each person generates their own)
 .vs/
@@ -32,7 +34,7 @@ ExportedObj/
 .consulo/
 sysinfo.txt
 
-# Build outputs (Quest builds are large and can be rebuilt)
+# Build outputs (Quest builds are large and can be rebuilt). .utmp = Unity's Android (Gradle / IL2CPP) build cache
 *.apk
 *.aab
 *.unitypackage
