@@ -350,15 +350,10 @@ namespace EOSAT1
             VrMenu menu = ui.Menu;
             VizController viz = ui.viz;
 
-            // the menu: open it, then close it
+            // the menu: open it (30 Nov 2026: no "now close it" step any more, the next steps use the open menu)
             Step s = Add("menu_open", Kind.Action, "tut_menu_open_title");
             s.text = () => Loc.T("tut_menu_open_try", MenuKey());
             AddGoal(s, "tut_g_open", () => menu.IsOpen);
-
-            s = Add("menu_close", Kind.Action, "tut_menu_close_title");
-            s.text = () => Loc.T("tut_menu_close_try", MenuKey());
-            s.absolute = true;
-            AddGoal(s, "tut_g_close", () => !menu.IsOpen);
 
             // views (grips / , and . keys, or the Views page)
             s = Add("views", Kind.Action, "tut_views_title");
@@ -718,8 +713,8 @@ namespace EOSAT1
             /// <summary>Set a replay's speed to the nearest of its steps.</summary>
             public static void SetSpeed(CsvFrameSource csv, double speed)
             {
-                for (int guard = 0; guard < 10 && csv.PlaybackSpeed > speed + 1e-6; guard++) csv.ChangePlaybackSpeed(-1);
-                for (int guard = 0; guard < 10 && csv.PlaybackSpeed < speed - 1e-6; guard++) csv.ChangePlaybackSpeed(1);
+                for (int guard = 0; guard < 20 && csv.PlaybackSpeed > speed + 1e-6; guard++) csv.ChangePlaybackSpeed(-1);
+                for (int guard = 0; guard < 20 && csv.PlaybackSpeed < speed - 1e-6; guard++) csv.ChangePlaybackSpeed(1);
             }
         }
     }

@@ -20,6 +20,10 @@ namespace EOSAT1
     /// Earth's centre (through the see-through Earth), the Sun line to the Sun disc. The arrowhead and the label stay
     /// near the spacecraft, where the direction is read. The reach line widens with distance so that it keeps about
     /// the same apparent width from the viewer near the spacecraft, instead of thinning to nothing.
+    ///
+    /// 30 Nov 2026: while the spacecraft is in contact (mission.in_contact), the Earth arrow and its reach line go to
+    /// the ground station it is talking to (mission.ground_station), labelled with its name. Out of contact it is the
+    /// Earth-centre arrow as before. Switch: earthToStation.
     /// </summary>
     public class ReferenceVectors : MonoBehaviour
     {
@@ -31,6 +35,47 @@ namespace EOSAT1
         public bool showEarthVector = true;
         public bool showSunVector = true;
         public bool showLabels = true;
+        [Tooltip("30 Nov 2026: while the spacecraft is in contact, the Earth arrow points at the ground station it is talking to " +
+                 "(label: the station's name) instead of the Earth's centre. Untick for the plain Earth-centre arrow.")]
+        public bool earthToStation = true;
+
+        /// <summary>
+        /// The simulator's ground stations (name, latitude, longitude in degrees), copied from the client's vr_stub.py
+        /// (GROUND_STATIONS). mission.ground_station names one of these while mission.in_contact is true.
+        /// </summary>
+        public static readonly (string name, double lat, double lon)[] Stations =
+        {
+            ("Iqaluit", 63.747, -68.518),
+            ("Troll", -72.012, 2.535),
+            ("Svalbard", 78.2297, 15.3975),
+            ("Inuvik", 68.3195, -133.5495),
+            ("O'Higgins", -63.3211, -57.9008),
+        };
+
+        /// <summary>The station's point in the Earth's own (mesh) axes, or false if the name is not in the table.</summary>
+        public static bool StationLocal(string name, out Vector3 local)
+        {
+            local = Vector3.zero;
+            if (string.IsNullOrEmpty(name)) return false;
+            foreach (var st in Stations)
+            {
+                if (!string.Equals(st.name, name.Trim(), System.StringComparison.OrdinalIgnoreCase)) continue;
+                // the same ellipsoid point as EarthMesh (radius 0.5 before the Earth's scale), with AxisConverter's swap
+                double lat = st.lat * System.Math.PI / 180.0, lon = st.lon * System.Math.PI / 180.0;
+                double sLat = System.Math.Sin(lat), cLat = System.Math.Cos(lat);
+                double n = 0.5 / System.Math.Sqrt(1.0 - EarthMesh.E2 * sLat * sLat);
+                local = new Vector3((float)(n * cLat * System.Math.Cos(lon)), (float)(n * (1.0 - EarthMesh.E2) * sLat), (float)(n * cLat * System.Math.Sin(lon)));
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>True while the Earth arrow points at a ground station; StationName is its name.</summary>
+        public bool StationLinked { get; private set; }
+        bool noContact;
+        public string StationName { get; private set; } = "";
+        /// <summary>World point the Earth arrow is aimed at: the station while linked, else the Earth's centre (tests).</summary>
+        public Vector3 EarthTargetWorld { get; private set; }
 
         // below the bloom threshold (0.9), and different from the red / green / blue of the axes
         public static readonly Color EarthColor = new Color(0.25f, 0.80f, 0.85f);   // cyan
@@ -69,6 +114,9 @@ namespace EOSAT1
             earthLabel = SceneKit.Label(root, Loc.T("vec_earth"), EarthColor, 0.035f);
             sunLabel = SceneKit.Label(root, Loc.T("vec_sun"), SunColor, 0.035f);
             earthLabel.constantApparentSize = true;   // readable and on the arrow tip near and far
+            // (30 Nov 2026) the Earth label sits on the Earth, far away: about a third of the Sun label's size, so it
+            // reads as distant instead of filling the view (the size is still kept at any distance)
+            earthLabel.heightMeters = 0.012f;
             sunLabel.constantApparentSize = true;
             Loc.Changed += Relabel;
             if (!subscribed) { viz.PoseApplied += OnPose; subscribed = true; }
@@ -76,7 +124,9 @@ namespace EOSAT1
 
         void Relabel()
         {
-            if (earthLabel != null) earthLabel.text.text = Loc.T("vec_earth");
+            if (earthLabel != null)
+                earthLabel.text.text = StationLinked ? Loc.T("vec_station", StationName)
+                    : noContact ? Loc.T("vec_earth_nocontact") : Loc.T("vec_earth");
             if (sunLabel != null) sunLabel.text.text = Loc.T("vec_sun");
         }
 
@@ -118,16 +168,49 @@ namespace EOSAT1
             root.position = viz.spacecraft.position;
 
             Vector3 toEarth = (-p.PosKm).normalized;                 // Earth centre is at -position
+            float earthReachTo = viz.earth != null ? (viz.earth.position - root.position).magnitude : p.PosKm.magnitude * viz.kmToUnits;
+            Vector3 earthTarget = viz.earth != null ? viz.earth.position : root.position - p.PosKm * viz.kmToUnits;
+
+            // in contact: aim at the ground station instead (its point on the Earth, which turns with the Earth)
+            Vector3 stLocal;
+            bool linked = earthToStation && frame != null && frame.InContact && viz.earth != null
+                          && StationLocal(frame.GroundStation, out stLocal);
+            if (linked)
+            {
+                StationLocal(frame.GroundStation, out stLocal);
+                earthTarget = viz.earth.TransformPoint(stLocal);
+                Vector3 d = earthTarget - root.position;
+                if (d.sqrMagnitude > 1e-6f) { toEarth = d.normalized; earthReachTo = d.magnitude; }
+                else linked = false;
+            }
+            string name = linked ? frame.GroundStation.Trim() : "";
+            // the data says out of contact: the arrow goes to the Earth's centre, labelled so (no station to point at)
+            bool nc = earthToStation && !linked && frame != null && frame.HasContact && !frame.InContact;
+            if (linked != StationLinked || name != StationName || nc != noContact)
+            {
+                StationLinked = linked;
+                StationName = name;
+                noContact = nc;
+                Relabel();
+            }
+            EarthTargetWorld = earthTarget;
+
             Vector3 toSun = p.SunDir.sqrMagnitude > 1e-8f ? p.SunDir.normalized : Vector3.forward;
             Point(earthArrow, toEarth);
             Point(sunArrow, toSun);
-            // the reach lines: from the arrow tip to the Earth's centre and to the Sun disc (local units of the arrow)
+            // the reach lines: from the arrow tip to the Earth's centre (or the station) and to the Sun disc (local units of the arrow)
             float tipLocal = lengthMeters * scale;
-            Reach(earthReach, tipLocal, viz.earth != null ? (viz.earth.position - root.position).magnitude : p.PosKm.magnitude * viz.kmToUnits);
+            Reach(earthReach, tipLocal, earthReachTo);
             Reach(sunReach, tipLocal, viz.sunDisc != null ? viz.SunDiscDistance : 20000f);
 
             float tip = lengthMeters * scale;
-            earthLabel.PlaceAtTip(root.position + toEarth * tip, toEarth);
+            // (30 Nov 2026) the Earth label sits on the Earth, at the far end of the line: on the ground station while
+            // in contact, otherwise on the ground straight below. It is lifted just off the surface towards the
+            // spacecraft so the Earth never covers it, and keeps its apparent size at that distance.
+            Vector3 ground = earthTarget;
+            if (!StationLinked && viz.earth != null)
+                ground = viz.earth.position - toEarth * (viz.earth.lossyScale.x * 0.5f);
+            earthLabel.PlaceAtTip(ground, -toEarth);
             sunLabel.PlaceAtTip(root.position + toSun * tip, toSun);
 
             earthArrow.gameObject.SetActive(showEarthVector);

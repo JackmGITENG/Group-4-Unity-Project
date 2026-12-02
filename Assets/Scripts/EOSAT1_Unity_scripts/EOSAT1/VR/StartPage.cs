@@ -11,6 +11,8 @@ namespace EOSAT1
     ///
     ///   START              hides this page and starts the simulation (VrInterface.StartSimulation)
     ///   English / Français the language, as on the Info page
+    ///   Sample / Live      (30 Nov 2026) what START plays: the sample file, or the client's live cloud simulator.
+    ///                      Live is the default at every launch; the choice is for this run only (not saved).
     ///   CONTROLS           the controller diagram (the same panel as Info > Controls)
     ///   TUTORIAL           the interactive tutorial (Tutorial.cs, 27 Nov 2026; it replaced the planned video)
     ///   MISSION            a panel with the mission statement
@@ -21,14 +23,14 @@ namespace EOSAT1
     {
         public enum Sub { Closed, Home, Controls, Mission }
 
-        public const float HomeWidth = 760f, HomeHeight = 790f;
+        public const float HomeWidth = 760f, HomeHeight = 860f;
         public const float MissionWidth = 1500f, MissionHeight = 900f;
         public const float StripWidth = 260f, StripHeight = 120f;
 
         VrInterface ui;
         Canvas home, mission, strip;
         RectTransform homeFrame, stripFrame;
-        VrButton startButton, enButton, frButton, backButton, tutorialButton;
+        VrButton startButton, enButton, frButton, backButton, tutorialButton, sampleButton, liveButton;
         readonly List<System.Action> relabelers = new List<System.Action>();
 
         public Sub Current { get; private set; }
@@ -67,9 +69,11 @@ namespace EOSAT1
             frButton = Button(t, m + half + VrUi.Gap, 324, half, 56, null, () => { Loc.SetFrench(true); }, VrUi.SmallText);
             enButton.Label = "English";
             frButton.Label = "Français";
-            Button(t, m, 404, w, 110, "home_controls", () => Open(Sub.Controls), VrUi.TitleText - 4f);
-            tutorialButton = Button(t, m, 528, w, 110, "home_tutorial", () => ui.StartTutorial(), VrUi.TitleText - 4f);
-            Button(t, m, 652, w, 110, "home_mission", () => Open(Sub.Mission), VrUi.TitleText - 4f);
+            sampleButton = Button(t, m, 394, half, 56, "home_sample", () => UseLive(false), VrUi.SmallText);
+            liveButton = Button(t, m + half + VrUi.Gap, 394, half, 56, "home_live", () => UseLive(true), VrUi.SmallText);
+            Button(t, m, 474, w, 110, "home_controls", () => Open(Sub.Controls), VrUi.TitleText - 4f);
+            tutorialButton = Button(t, m, 598, w, 110, "home_tutorial", () => ui.StartTutorial(), VrUi.TitleText - 4f);
+            Button(t, m, 722, w, 110, "home_mission", () => Open(Sub.Mission), VrUi.TitleText - 4f);
             homeFrame = VrUi.FocusFrame(t);
 
             BuildMission(cam);
@@ -116,6 +120,48 @@ namespace EOSAT1
             foreach (System.Action a in relabelers) a();
             enButton.SetActive(!Loc.French);
             frButton.SetActive(Loc.French);
+            ShowDataChoice();
+        }
+
+        // ------------------------------------------------------------------ sample / live (30 Nov 2026)
+
+        /// <summary>True when the data source now is the live cloud simulator (WebSocket).</summary>
+        public bool LiveSelected
+        {
+            get { return ui != null && ui.viz != null && ui.viz.sourceKind == VizController.SourceKind.WebSocket; }
+        }
+
+        /// <summary>
+        /// Sample or Live: swaps the data source at once (the scene is hidden behind the start page, so nothing jumps
+        /// in view). For this run only: the settings file is not changed, so the next launch starts on Live again.
+        /// </summary>
+        public void UseLive(bool live)
+        {
+            VizController viz = ui != null ? ui.viz : null;
+            if (viz == null || live == LiveSelected) { ShowDataChoice(); return; }
+            VizController.SourceKind before = viz.sourceKind;
+            if (live)
+            {
+                string url = AppSettings.IsWsUrl(AppSettings.Current.url) ? AppSettings.Current.url.Trim() : AppSettings.CloudStateUrl;
+                viz.sourceKind = VizController.SourceKind.WebSocket;
+                viz.wsUrl = url;
+            }
+            else viz.sourceKind = VizController.SourceKind.CsvFile;
+            IFrameSource src = viz.MakeConfiguredSource();
+            if (src == null) { viz.sourceKind = before; ShowDataChoice(); return; }   // e.g. no sample file in the scene
+            viz.UseSource(src);
+            // hold the new data still behind the start page, as ShowHome does; START lets it run
+            if (ui.playback != null) { ui.playback.Pause(); ui.PausedBeforeHome = false; }
+            viz.LogNote("start page: data " + (live ? "live (cloud)" : "sample file"));
+            ShowDataChoice();
+        }
+
+        void ShowDataChoice()
+        {
+            if (sampleButton == null) return;
+            bool live = LiveSelected;
+            sampleButton.SetActive(!live);
+            liveButton.SetActive(live);
         }
 
         void OnDestroy()
@@ -144,6 +190,7 @@ namespace EOSAT1
 
         void ShowCanvases()
         {
+            ShowDataChoice();
             home.gameObject.SetActive(Current == Sub.Home);
             mission.gameObject.SetActive(Current == Sub.Mission);
             strip.gameObject.SetActive(Current == Sub.Controls || Current == Sub.Mission);

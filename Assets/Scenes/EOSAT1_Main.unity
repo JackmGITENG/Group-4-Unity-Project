@@ -185,6 +185,7 @@ MonoBehaviour:
   widthMeters: 0.004
   visible: 1
   showLabels: 1
+  labelSize: 0.035
 --- !u!4 &179023975
 Transform:
   m_ObjectHideFlags: 0
@@ -420,6 +421,7 @@ MonoBehaviour:
   dotSpacingDeg: 1.2
   dotFraction: 0.5
   hideBehindEarth: 1
+  showPrediction: 1
   sunlitColor: {r: 0.85, g: 0.72, b: 0.15, a: 1}
   eclipseColor: {r: 0.25, g: 0.5, b: 0.85, a: 1}
 --- !u!4 &398101034
@@ -880,6 +882,7 @@ MonoBehaviour:
   showEarthVector: 1
   showSunVector: 1
   showLabels: 1
+  earthToStation: 1
 --- !u!4 &820192317
 Transform:
   m_ObjectHideFlags: 0
@@ -1176,6 +1179,7 @@ GameObject:
   - component: {fileID: 965470208}
   - component: {fileID: 965470209}
   - component: {fileID: 965470210}
+  - component: {fileID: 965470211}
   m_Layer: 0
   m_Name: Controller
   m_TagString: Untagged
@@ -1264,6 +1268,22 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.SessionRecorder
   viz: {fileID: 965470208}
   recordLiveSessions: 1
+--- !u!114 &965470211
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 965470206}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: be920b5878df7ad47bb94dc90bc56008, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EOSAT1.NightLights
+  lightBrightness: 1.6
+  nightDarkness: 0.792
+  lightColour: {r: 1, g: 0.82, b: 0.55, a: 1}
+  cutOff: 0.08
 --- !u!1 &1093870085 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e8b7c033640226e44896c684cc29250a, type: 3}
@@ -1834,6 +1854,12 @@ MonoBehaviour:
   orbitStepDeg: 30
   orbitStepUpDeg: 20
   zoomSpeed: 1
+  orbitRepeatDelay: 0.45
+  orbitRepeatRate: 0.35
+  pointableMenuButtons: 0
+  smoothOrbit: 0
+  smoothYawDegPerSec: 45
+  smoothPitchDegPerSec: 30
   panelDistance: 2.5
 --- !u!1001 &1746340709
 PrefabInstance:

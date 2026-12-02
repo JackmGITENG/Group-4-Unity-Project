@@ -3,24 +3,11 @@ using UnityEngine;
 namespace EOSAT1
 {
     /// <summary>
-    /// The four viewpoints of the test plan (Test 6) and of the client's request ("those four views are the
-    /// minimum"). The spacecraft is always at the origin and always looked at.
-    ///
-    ///   1  Earth behind     camera on the far side of the spacecraft from the Earth: the Earth is the backdrop
-    ///                       and a spinning spacecraft is seen against a steady Earth. (fixed to the world)
-    ///   2  Towards space    camera on the Earth side, looking up through the spacecraft towards the zenith,
-    ///                       the opposite direction to view 1. It FOLLOWS the spacecraft round its orbit (27 Nov 2026):
-    ///                       re-aimed every frame in the orbit's own axes (zenith ahead, along-track up, offset along
-    ///                       the orbit normal), so it never jumps over the poles and needs no 20-degree re-aim blink.
-    ///                       In a headset the user is glided round at the orbit's rate (about 0.06 deg/s).
-    ///   3  Spacecraft-fixed camera fixed in the spacecraft's own axes, looking along the camera direction:
-    ///                       the spacecraft stays still in view and the world rotates around it.
-    ///   4  Free orbit       drag with the mouse to go round the spacecraft, scroll wheel to zoom.
-    ///   5  Towards the Sun  camera on the side away from the Sun, looking past the spacecraft towards the Sun
-    ///                       (extra view: shows where the Sun is, also through the see-through Earth in eclipse).
-    ///
-    /// If a camera ends up inside the Earth sphere the Earth is hidden for that frame (cut away), so it can
-    /// never hide the spacecraft. Keys 1-4 or the on-screen buttons change the view (one input).
+    /// The viewpoints (30 Nov 2026, see ViewNames below): Facing Earth, Fixed panels, Fixed camera, Free move,
+    /// Facing Sun. The spacecraft is always at the origin and always looked at. The two "Fixed" views ride with the
+    /// spacecraft (it stays still, the world turns round it); the two "Facing" views are steady (the spacecraft turns
+    /// in front of the user). If a camera ends up inside the Earth sphere the Earth is hidden for that frame (cut
+    /// away), so it can never hide the spacecraft. Keys 1-5 or the on-screen buttons change the view.
     /// </summary>
     public class CameraRig : MonoBehaviour
     {
@@ -28,23 +15,69 @@ namespace EOSAT1
         public Transform earth;
         public float distance = 1.8f;      // metres from the spacecraft (1 unit = 1 m at modelScale 1); keep well under the altitude
 
+        // 30 Nov 2026 (Papa Chan's sketch): two steady views named by what you face, two views fixed to a part of
+        // the spacecraft (they ride with it), and Free move. Facing Earth is the start view.
+        //   0  Facing Earth   steady: above the spacecraft, looking down through it to the Earth; glides with the orbit
+        //   1  Fixed Panels   rides with the spacecraft, the opposite side from Fixed Camera, down the Z axis, square to the wings
+        //   2  Fixed Camera   rides with the spacecraft, in front of its camera face, looking straight at the lens
+        //   3  Free move      drag / left stick round the spacecraft
+        //   4  Facing Sun     steady: on the side away from the Sun, looking past the spacecraft to the Sun
+        // DisplayOrder is the order on the menu (two rows of three with Reset) and for the grips.
         public static readonly string[] ViewNames =
         {
-            "1  Earth behind",
-            "2  Opposite (zenith)",
-            "3  Spacecraft-fixed",
-            "4  Free orbit (drag)",
-            "5  Towards the Sun"
+            "1  Facing Earth",
+            "2  Fixed Panels",
+            "3  Fixed Camera",
+            "4  Free Move (drag)",
+            "5  Facing Sun"
         };
 
-        public int CurrentIndex { get; private set; }
+        /// <summary>Menu and grip order: Facing Earth, Fixed camera, Free move / Facing Sun, Fixed panels (then Reset).</summary>
+        public static readonly int[] DisplayOrder = { 0, 2, 3, 4, 1 };
+
+        /// <summary>The view the app opens on (and Reset view goes back to).</summary>
+        public const int StartView = 0;
+
+        public int CurrentIndex { get; private set; } = StartView;
+
+        /// <summary>True for the views fixed to the spacecraft (Fixed panels, Fixed camera): they ride with it.</summary>
+        public bool IsBodyFixed { get { return CurrentIndex == 1 || CurrentIndex == 2; } }
+
+        /// <summary>True for the steady view that glides with the orbit (Facing Earth).</summary>
+        public bool FollowsOrbit { get { return CurrentIndex == 0; } }
+
+        // ------------------------------------------------------------------ push back (big panels)
+        //
+        // While the controls diagram or the large ground track is open in front of the user, the spacecraft is moved
+        // back (the viewer slides away along the line of sight) so the model is never in front of the panel. Closing
+        // the panel slides back to the distance from before.
+
+        public const float PushBackDistance = 3.2f;
+        bool pushedBack;
+        float distanceBeforePush;
+        float slideTo = -1f;
+
+        /// <summary>True while the spacecraft is pushed back for a big panel.</summary>
+        public bool PushedBack { get { return pushedBack; } }
+
+        public void SetPushedBack(bool on)
+        {
+            if (on == pushedBack) return;
+            pushedBack = on;
+            if (on)
+            {
+                distanceBeforePush = slideTo >= 0f ? slideTo : distance;
+                slideTo = Mathf.Max(distanceBeforePush, PushBackDistance);
+            }
+            else slideTo = distanceBeforePush;
+        }
 
         /// <summary>Desktop only: extra camera turn after looking at the spacecraft (yaw, pitch in degrees). Set by the
         /// VR interface while the tutorial runs; zero otherwise.</summary>
         [System.NonSerialized] public Vector2 desktopAimOffsetDeg;
 
         public const float MinDistance = 0.8f, MaxDistance = 6f;
-        /// <summary>Index of the spacecraft-fixed view and of the free view.</summary>
+        /// <summary>Index of the Fixed camera view (rides with the spacecraft) and of the free view.</summary>
         public const int BodyFixedView = 2, FreeView = 3;
         /// <summary>Index of the "Towards space" view (follows the orbit).</summary>
         public const int TowardsSpaceView = 1;
@@ -97,7 +130,9 @@ namespace EOSAT1
 
         public void SetView(int index)
         {
-            CurrentIndex = Mathf.Clamp(index, 0, ViewNames.Length - 1);
+            int i = Mathf.Clamp(index, 0, ViewNames.Length - 1);
+            if (i != CurrentIndex) { bodyYaw = 0f; bodyPitch = 0f; }     // each riding view starts from its own angle
+            CurrentIndex = i;
         }
 
         int startView;
@@ -110,8 +145,10 @@ namespace EOSAT1
         public void ResetView()
         {
             EnsureInit();
-            SetView(startView);
+            SetView(StartView);          // always Facing Earth (30 Nov 2026), whatever view was showing at start-up
             distance = startDistance;
+            slideTo = -1f;
+            if (pushedBack) { distanceBeforePush = startDistance; distance = Mathf.Max(startDistance, PushBackDistance); }
             yaw = DefaultYaw;
             pitch = DefaultPitch;
             bodyYaw = 0f;
@@ -163,7 +200,7 @@ namespace EOSAT1
         public void OrbitBy(float yawDeg, float pitchDeg)
         {
             orbitVersion++;
-            if (CurrentIndex == BodyFixedView)
+            if (IsBodyFixed)
             {
                 bodyYaw += yawDeg;
                 bodyPitch = Mathf.Clamp(bodyPitch + pitchDeg, -85f, 85f);
@@ -189,12 +226,12 @@ namespace EOSAT1
         /// </summary>
         public void OrbitSmooth(float yawDeg, float pitchDeg)
         {
-            if (CurrentIndex != FreeView && CurrentIndex != BodyFixedView)
+            if (CurrentIndex != FreeView && !IsBodyFixed)
             {
-                OrbitBy(yawDeg, pitchDeg);
+                OrbitBy(yawDeg, pitchDeg);      // a steady view: carry on from here as Free move (one blink)
                 return;
             }
-            if (CurrentIndex == BodyFixedView)
+            if (IsBodyFixed)
             {
                 bodyYaw += yawDeg;
                 bodyPitch = Mathf.Clamp(bodyPitch + pitchDeg, -85f, 85f);
@@ -229,48 +266,59 @@ namespace EOSAT1
             bodyPos = Vector3.zero;
             bodyUp = Vector3.up;
 
-            switch (CurrentIndex)
+            if (CurrentIndex == FreeView)
             {
-                case 0:   // Earth behind
+                pos = Quaternion.Euler(pitch, yaw, 0f) * (Vector3.back * distance);
+                up = Vector3.up;
+            }
+            else if (!IsBodyFixed)
+            {
+                // the steady views
+                if (CurrentIndex == 4)
                 {
-                    Vector3 side = Perp(down);
-                    pos = -down * distance + side * (0.3f * distance);
-                    up = SafeUp(-pos);
-                    break;
+                    // Facing Sun: on the side away from the Sun, Sun about 17 deg off-centre so the body does not hide it
+                    Vector3 sun = p.SunDir.sqrMagnitude > 1e-6f ? p.SunDir.normalized : Vector3.forward;
+                    Vector3 d = -sun + Perp(sun) * 0.3f;
+                    pos = d.normalized * distance;
+                    up = SafeUp(-d);
                 }
-                case TowardsSpaceView:   // from the Earth side, looking up through the spacecraft, following the orbit
+                else
                 {
+                    // Facing Earth, held in the orbit's own axes (zenith, along-track, orbit normal n) so it glides with
+                    // the orbit. With the spacecraft pointing at nadir: local +X along-track, -Y zenith, +Z = n (the ICD
+                    // +Y is -orbit normal, and the x/z swap of AxisConverter flips the sign of a cross product).
                     Vector3 zenith = -down;
                     Vector3 n = hasNormal ? Vector3.ProjectOnPlane(orbitNormal, zenith) : Vector3.zero;
                     if (n.sqrMagnitude < 1e-6f) n = Perp(down);           // before the orbit is known
                     n.Normalize();
-                    pos = down * distance + n * (0.3f * distance);
-                    up = Vector3.Cross(n, zenith).normalized;             // along-track: continuous everywhere
-                    break;
+                    Vector3 along = Vector3.Cross(n, zenith).normalized;   // along-track: continuous everywhere
+                    pos = (along * 0.25f + zenith + n * 0.15f).normalized * distance;
+                    up = along;
                 }
-                case BodyFixedView:   // spacecraft-fixed: zenith side, looking along the camera direction (+Y local)
+            }
+            else
+            {
+                // A view fixed to the spacecraft: where the viewer is, in the spacecraft's own (Unity-local) axes.
+                // Local +Y is the camera face (ICD body +Z, nadir), local -Y the zenith side, local +Z the wing axis,
+                // local +X along-track.
+                Vector3 dir, upDir;
+                if (CurrentIndex == 1)
                 {
-                    Quaternion round = Quaternion.Euler(bodyPitch, bodyYaw, 0f);
-                    bodyPos = round * (new Vector3(0.35f, -1f, 0.35f).normalized * distance);
-                    bodyUp = round * Vector3.right;
-                    pos = p.Rot * bodyPos;
-                    up = p.Rot * bodyUp;
-                    break;
+                    // Fixed Panels: the opposite of Fixed Camera. On the spacecraft's Z axis (the client's Z; Unity local
+                    // Y) on the side away from the camera face, looking straight along it at the centre, square to the
+                    // wings. Along-track is up, so the wings (local Z) spread left and right.
+                    dir = new Vector3(0f, -1f, 0f); upDir = Vector3.right;
                 }
-                case 4:   // towards the Sun: spacecraft in the middle, Sun about 17 deg off-centre so the body does not hide it
+                else
                 {
-                    Vector3 sun = p.SunDir.sqrMagnitude > 1e-6f ? p.SunDir.normalized : Vector3.forward;
-                    Vector3 side = Perp(sun);
-                    pos = -sun * distance + side * (0.3f * distance);
-                    up = SafeUp(-pos);
-                    break;
+                    // Fixed Camera: in front of the camera face (local +Y), on the Z axis, looking straight at the lens
+                    dir = new Vector3(0f, 1f, 0f); upDir = Vector3.right;
                 }
-                default:  // free orbit
-                {
-                    pos = Quaternion.Euler(pitch, yaw, 0f) * (Vector3.back * distance);
-                    up = Vector3.up;
-                    break;
-                }
+                Quaternion round = Quaternion.Euler(bodyPitch, bodyYaw, 0f);
+                bodyPos = round * (dir.normalized * distance);
+                bodyUp = round * upDir;
+                pos = p.Rot * bodyPos;
+                up = p.Rot * bodyUp;
             }
             lastViewPos = pos;
         }
@@ -282,6 +330,20 @@ namespace EOSAT1
             if (cam == null) return;
 
             TrackOrbitNormal(p.PosKm);
+            // (30 Nov 2026) the start page is fixed in space: while it is open the viewer is not moved at all, whatever
+            // the data does underneath (the scene is hidden; only the stars show, and they must not spin). START then
+            // places the viewer for Facing Earth through the usual blink.
+            // In a headset it only holds once the start-up settling is over: the first second keeps re-placing the
+            // viewer while the headset's tracking comes in (holding from the very first frame froze the panels at an
+            // untracked head height, so the start page sat above the eyes). A recentre still goes through.
+            bool settled = snapView >= 0 && settleUntil >= 0f && Time.unscaledTime >= settleUntil;
+            if (VrInterface.HomeOpen && !recentreRequested && (settled || !XrSession.HeadsetLike)) { lastPose = p; return; }
+            if (slideTo >= 0f)
+            {
+                // push back / come back for a big panel: a steady slide along the line of sight (about 3 m/s)
+                distance = Mathf.MoveTowards(distance, slideTo, 3f * Time.unscaledDeltaTime);
+                if (Mathf.Abs(distance - slideTo) < 1e-4f) { distance = slideTo; slideTo = -1f; }
+            }
             Vector3 pos, up, bodyPos, bodyUp;
             ComputeView(p, out pos, out up, out bodyPos, out bodyUp);
 
@@ -359,7 +421,7 @@ namespace EOSAT1
         {
             XrSession xr = XrSession.Instance;
             Transform rig = xr.Rig;
-            bool body = CurrentIndex == BodyFixedView;
+            bool body = IsBodyFixed;
 
             // the view's forward (towards the spacecraft) and up, in the frame the rig is held in
             Vector3 f = body ? (-bodyPos).normalized : (-pos).normalized;
@@ -372,7 +434,7 @@ namespace EOSAT1
             bool viewChanged = snapView != CurrentIndex;
             float off = viewChanged ? 180f : Vector3.Angle(f, snapForward);
             bool userMoved = orbitVersion != snapOrbitVersion;   // the user asked to move round the spacecraft
-            bool follow = CurrentIndex == TowardsSpaceView;       // glides with the orbit instead of re-aiming in jumps
+            bool follow = FollowsOrbit;   // steady Facing Earth / Facing space / Default glide with the orbit, no re-aim blinks
             bool drifted = !body && !follow && CurrentIndex != FreeView && off > ResnapAngleDeg;
 
             if (snapView < 0 || settling)
@@ -390,7 +452,7 @@ namespace EOSAT1
                     Vector3 pos2, up2, bPos2, bUp2;
                     ScenePose now = lastPose;
                     ComputeView(now, out pos2, out up2, out bPos2, out bUp2);
-                    bool body2 = CurrentIndex == BodyFixedView;
+                    bool body2 = IsBodyFixed;
                     Snap(now, body2 ? (-bPos2).normalized : (-pos2).normalized, body2 ? bUp2 : up2, body2);
                     snapPending = false;
                 });

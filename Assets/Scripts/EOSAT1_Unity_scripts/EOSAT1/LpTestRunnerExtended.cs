@@ -108,6 +108,10 @@ namespace EOSAT1
             AxisConvention.Arrow[] arrows = AxisConvention.BodyArrows;
             double worstEarth = 0, worstSun = 0, worstAxis = 0;
             double zVsZenith = -1, xVsVelocity = -1;
+            // this test checks the Earth-centre arrow against -position from the CSV: the ground-station aim is
+            // switched off for it (LP Test 2 in LpTestRunnerFixes checks the station aim)
+            bool stationBefore = rv.earthToStation;
+            rv.earthToStation = false;
 
             for (int i = 0; i < n; i++)
             {
@@ -142,6 +146,7 @@ namespace EOSAT1
             }
             AxisConvention.Use(shownBefore);
             ba.Sync();
+            rv.earthToStation = stationBefore;
 
             bool zenithOk = zVsZenith >= 0 && zVsZenith <= DirectionToleranceDeg;
             bool ok = worstEarth <= DirectionToleranceDeg && worstSun <= DirectionToleranceDeg && worstAxis <= DirectionToleranceDeg && zenithOk;
@@ -387,6 +392,8 @@ namespace EOSAT1
             for (int v = 0; v < CameraRig.ViewNames.Length; v++)
             {
                 double worstAim = 0, worstDist = 0, worstTurn = 0;
+                cameraRig.SetView(v);
+                bool bodyV = cameraRig.IsBodyFixed, followV = cameraRig.FollowsOrbit;   // depends on the ride switch (30 Nov 2026)
                 foreach (double met in checkpoints)
                 {
                     StateFrame f = ByMet(frames5Cache, met);
@@ -410,14 +417,14 @@ namespace EOSAT1
                     StateFrame next = ByMet(frames5Cache, met + 5);
                     viz.ApplyFrame(next, FrameBuffer.ToPose(next));
                     double turn = Quaternion.Angle(before, xr.Rig.rotation);
-                    if (v == CameraRig.BodyFixedView)
+                    if (bodyV)
                     {
                         Vector3 bodyDirAfter = Quaternion.Inverse(viz.spacecraft.rotation) * (xr.Head.position - viz.spacecraft.position);
                         if (AngleDeg(bodyDirBefore, bodyDirAfter) > 0.05) bodyFollows = false;
                     }
-                    else if (v == CameraRig.TowardsSpaceView)
+                    else if (followV)
                     {
-                        // "Towards space" follows the orbit (27 Nov 2026): a slow glide, the spacecraft still straight ahead
+                        // the steady Facing Earth / Facing space / Default views follow the orbit (27 Nov 2026): a slow glide, the spacecraft still straight ahead
                         Quaternion lvl = xr.Rig.rotation * Quaternion.Euler(0f, xr.Head.localEulerAngles.y, 0f);
                         double aimAfter = AngleDeg(lvl * Vector3.forward, viz.spacecraft.position - xr.Head.position);
                         worstTurn = Math.Max(worstTurn, turn);
@@ -430,8 +437,8 @@ namespace EOSAT1
                     }
                 }
                 sb.AppendLine(F("  view {0}: spacecraft within {1:0.000} deg of straight ahead, distance off by {2:0.0000} m{3}", CameraRig.ViewNames[v], worstAim, worstDist,
-                    v == CameraRig.BodyFixedView ? "; viewer stays fixed to the spacecraft: " + (bodyFollows ? "yes" : "NO")
-                    : v == CameraRig.TowardsSpaceView ? F("; follows the orbit: glided {0:0.000} deg in 5 s, spacecraft still ahead: {1}", worstTurn, towardsSpaceFollows ? "yes" : "NO")
+                    bodyV ? "; viewer stays fixed to the spacecraft: " + (bodyFollows ? "yes" : "NO")
+                    : followV ? F("; follows the orbit: glided {0:0.000} deg in 5 s, spacecraft still ahead: {1}", worstTurn, towardsSpaceFollows ? "yes" : "NO")
                                                  : F("; user turned between frames: {0:0.0000} deg", worstTurn)));
             }
 

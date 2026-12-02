@@ -60,11 +60,11 @@ namespace EOSAT1
             // 1. menu: no timer, then the real input
             yield return UntilYourTurn(tut);
             yield return new WaitForSecondsRealtime(3f);
-            bool waited = tut.StepId == "menu" && tut.GoalIndex == 0 && tut.CurrentPhase == Tutorial.Phase.YourTurn;
+            bool waited = tut.StepId == "menu_open" && tut.GoalIndex == 0 && tut.CurrentPhase == Tutorial.Phase.YourTurn;
             sb.AppendLine(F("  no input for 3 s: still on step 1, nothing ticked: {0}", waited ? "ok" : "FAIL (moved on by itself)"));
             ok &= waited;
-            for (int i = 0; i < 3; i++) { ui.ToggleMenu(); yield return null; yield return null; }
-            yield return WaitStep(sb, tut, "views", "menu opened, closed, opened (Y / Tab)"); ok &= stepOk;
+            ui.ToggleMenu(); yield return null; yield return null;          // one step since 30 Nov 2026: open only
+            yield return WaitStep(sb, tut, "views", "menu opened (Y / Tab)"); ok &= stepOk;
             yield return null;
 
             // 2. views: two changes

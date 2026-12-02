@@ -583,7 +583,8 @@ namespace EOSAT1
             if (pb != null) pb.Resume();
             bool ok = true;
             int frames = 0;
-            double worstE = 0, worstS = 0, worstReachE = 0, worstReachS = 0, worstStraight = 0;
+            double worstE = 0, worstS = 0, worstReachE = 0, worstReachS = 0, worstStraight = 0, worstSurface = 0;
+            int stationFrames = 0;
             DateTime firstSim = DateTime.MaxValue, lastSim = DateTime.MinValue;
             for (int v = 0; v < CameraRig.ViewNames.Length; v++)
             {
@@ -595,12 +596,19 @@ namespace EOSAT1
                 {
                     yield return null;
                     Vector3 sc = viz.spacecraft.position;
-                    Vector3 toEarth = viz.earth.position - sc;
+                    // the Earth line aims at the Earth's centre, or at the ground station while in contact (30 Nov 2026)
+                    Vector3 toEarth = rv.EarthTargetWorld - sc;
+                    if (rv.StationLinked)
+                    {
+                        stationFrames++;
+                        float earthR = viz.earth.lossyScale.x * 0.5f;
+                        worstSurface = Math.Max(worstSurface, Math.Abs((rv.EarthTargetWorld - viz.earth.position).magnitude - earthR) / earthR);
+                    }
                     Vector3 toSun = viz.sunDisc != null ? viz.sunDisc.position - sc
                         : viz.CurrentFrame != null ? AxisConverter.Vec(viz.CurrentFrame.SunDirEci) : rv.SunArrowDirection;
                     worstE = Math.Max(worstE, AngleExact(rv.EarthArrowDirection, toEarth));
                     worstS = Math.Max(worstS, AngleExact(rv.SunArrowDirection, toSun));
-                    worstReachE = Math.Max(worstReachE, (rv.EarthReachEnd - viz.earth.position).magnitude / toEarth.magnitude);
+                    worstReachE = Math.Max(worstReachE, (rv.EarthReachEnd - rv.EarthTargetWorld).magnitude / toEarth.magnitude);
                     if (viz.sunDisc != null) worstReachS = Math.Max(worstReachS, (rv.SunReachEnd - viz.sunDisc.position).magnitude / toSun.magnitude);
                     worstStraight = Math.Max(worstStraight, Math.Max(rv.StraightnessDeg(true), rv.StraightnessDeg(false)));
                     if (viz.CurrentFrame != null)
@@ -615,13 +623,17 @@ namespace EOSAT1
             bool aim = worstE < 0.1 && worstS < 0.1;
             bool reach = worstReachE < 0.005 && (viz.sunDisc == null || worstReachS < 0.005);
             bool straight = worstStraight < 0.01;
+            bool onGround = worstSurface < 0.01;
             bool moving = span >= 20;
             sb.AppendLine(F("  {0} rendered frames over the 5 views, {1:0} s of simulation", frames, span) + (moving ? "  ok" : "  FAIL (the data did not move)"));
-            sb.AppendLine(F("  aim: Earth line worst {0:0.0000} deg from the Earth's centre, Sun line worst {1:0.0000} deg from the Sun disc (limit 0.1)  {2}", worstE, worstS, aim ? "ok" : "FAIL"));
-            sb.AppendLine(F("  reach: Earth line ends {0:0.000} % of the distance from the Earth's centre, Sun line {1:0.000} % from the Sun disc (limit 0.5 %)  {2}",
+            sb.AppendLine(F("  aim: Earth line worst {0:0.0000} deg from the Earth's centre / station, Sun line worst {1:0.0000} deg from the Sun disc (limit 0.1)  {2}", worstE, worstS, aim ? "ok" : "FAIL"));
+            sb.AppendLine(F("  reach: Earth line ends {0:0.000} % of the distance from the Earth's centre / station, Sun line {1:0.000} % from the Sun disc (limit 0.5 %)  {2}",
                 worstReachE * 100, worstReachS * 100, reach ? "ok" : "FAIL"));
             sb.AppendLine(F("  straight: every point of shaft, head and reach within {0:0.00000} deg of one line (limit 0.01)  {1}", worstStraight, straight ? "ok" : "FAIL"));
-            ok &= aim && reach && straight && moving;
+            sb.AppendLine(stationFrames > 0
+                ? F("  ground station: {0} frames in contact, the station point is within {1:0.000} % of the Earth's surface (limit 1 %)  {2}", stationFrames, worstSurface * 100, onGround ? "ok" : "FAIL")
+                : "  ground station: no contact during the test (information)");
+            ok &= aim && reach && straight && moving && onGround;
             rv.showEarthVector = showE;
             rv.showSunVector = showS;
             cameraRig.SetView(savedView);

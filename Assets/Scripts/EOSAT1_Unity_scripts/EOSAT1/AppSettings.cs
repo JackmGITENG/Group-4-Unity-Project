@@ -126,6 +126,12 @@ namespace EOSAT1
 
             s.fromFile = JsonUtility.FromJson<AppSettings>(JsonUtility.ToJson(s));   // the file's own values, before the command line
 
+            // 30 Nov 2026: every launch starts on the LIVE feed (the client's cloud simulator), whatever was used last
+            // time. The Data link page still switches to the sample file or a local TCP stub for the rest of a run,
+            // and -source / -url on the command line still override this (LP test batch runs, demos without a network).
+            s.source = "ws";
+            s.url = CloudStateUrl;
+
             string v = AppInfo.CommandLineValue("-source");
             if (v != null) s.source = v.ToLowerInvariant();
             v = AppInfo.CommandLineValue("-host");
